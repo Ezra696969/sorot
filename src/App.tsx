@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { LandingView } from './components/LandingView';
 import { CognitiveTestView } from './components/CognitiveTestView';
-import { AdaptiveTriageView } from './components/AdaptiveTriageView';
+import { ClinicalScaleView } from './components/ClinicalScaleView';
 import { ReportView } from './components/ReportView';
-import type { ExplainableReport, TelemetryMetrics, TriageAnswer } from './types/sorot';
+import type { ClinicalScaleResponses, ExplainableReport, TelemetryMetrics } from './types/sorot';
 import { generateExplainableReport } from './utils/adhdAnalyzer';
 
-type Step = 'landing' | 'cognitive' | 'triage' | 'report';
+type Step = 'landing' | 'cognitive' | 'clinical' | 'report';
 
 export function App() {
   const [step, setStep] = useState<Step>('landing');
@@ -15,12 +15,12 @@ export function App() {
 
   const handleCognitiveComplete = (m: TelemetryMetrics) => {
     setMetrics(m);
-    setStep('triage');
+    setStep('clinical');
   };
 
-  const handleTriageComplete = (answers: TriageAnswer[]) => {
+  const handleClinicalComplete = (responses: ClinicalScaleResponses) => {
     if (!metrics) return;
-    const generated = generateExplainableReport(metrics, answers);
+    const generated = generateExplainableReport(metrics, responses);
     setReport(generated);
     setStep('report');
   };
@@ -44,8 +44,8 @@ export function App() {
       <main className="main-content">
         {step === 'landing' && <LandingView onStart={() => setStep('cognitive')} />}
         {step === 'cognitive' && <CognitiveTestView onComplete={handleCognitiveComplete} />}
-        {step === 'triage' && metrics && (
-          <AdaptiveTriageView metrics={metrics} onComplete={handleTriageComplete} />
+        {step === 'clinical' && metrics && (
+          <ClinicalScaleView onComplete={handleClinicalComplete} />
         )}
         {step === 'report' && metrics && report && (
           <ReportView metrics={metrics} report={report} onRestart={handleRestart} />

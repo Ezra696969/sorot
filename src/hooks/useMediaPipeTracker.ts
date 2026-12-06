@@ -53,6 +53,7 @@ export function useMediaPipeTracker() {
   const wasLookingAwayRef = useRef<boolean>(false);
   const wasBlinkingRef = useRef<boolean>(false);
   const prevNosePosRef = useRef<{ x: number; y: number } | null>(null);
+  const baselineYawRef = useRef<number>(0);
 
   const releaseResources = useCallback(() => {
     if (rafRef.current !== null) {
@@ -134,6 +135,52 @@ export function useMediaPipeTracker() {
     [releaseResources]
   );
 
+  const calibrateBaseline = useCallback(
+    async (videoEl: HTMLVideoElement, durationMs = 1800): Promise<void> => {
+      if (!landmarkerRef.current) return;
+      const samples: number[] = [];
+      const startTime = performance.now();
+
+      await new Promise<void>((resolve) => {
+        const sampleStep = () => {
+          const now = performance.now();
+          if (now - startTime >= durationMs) {
+            baselineYawRef.current =
+              samples.length > 0
+                ? samples.reduce((acc, v) => acc + v, 0) / samples.length
+                : 0;
+            resolve();
+            return;
+          }
+
+          if (
+            videoEl.readyState >= 2 &&
+            landmarkerRef.current &&
+            now > lastVideoTimeRef.current
+          ) {
+            lastVideoTimeRef.current = now;
+            const res = landmarkerRef.current.detectForVideo(videoEl, now);
+            const lm = res.faceLandmarks?.[0];
+            if (lm && lm.length >= 455) {
+              const nose = lm[1];
+              const leftCheek = lm[234];
+              const rightCheek = lm[454];
+              const faceWidth = Math.abs(rightCheek.x - leftCheek.x);
+              const cheekMidX = (leftCheek.x + rightCheek.x) / 2;
+              if (faceWidth > 0.01) {
+                samples.push((nose.x - cheekMidX) / faceWidth);
+              }
+            }
+          }
+
+          window.setTimeout(sampleStep, 120);
+        };
+        sampleStep();
+      });
+    },
+    []
+  );
+
   const startTracking = useCallback((videoEl: HTMLVideoElement) => {
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
@@ -148,7 +195,6 @@ export function useMediaPipeTracker() {
     wasBlinkingRef.current = false;
     prevNosePosRef.current = null;
     lastTickRef.current = 0;
-    lastVideoTimeRef.current = 0;
     lastUiUpdateRef.current = 0;
     setLiveState(INITIAL_LIVE_STATE);
 
@@ -205,7 +251,7 @@ export function useMediaPipeTracker() {
           const cheekMidX = (leftCheek.x + rightCheek.x) / 2;
           const yawOffset = faceWidth > 0.01 ? (nose.x - cheekMidX) / faceWidth : 0;
 
-          if (gazeExceedsThreshold || Math.abs(yawOffset) > 0.28) {
+          if (gazeExceedsThreshold || Math.abs(yawOffset - baselineYawRef.current) > 0.25) {
             lookingAway = true;
           }
 
@@ -279,6 +325,7 @@ export function useMediaPipeTracker() {
     errorMessage,
     liveState,
     startCamera,
+    calibrateBaseline,
     startTracking,
     stopTracking,
   };

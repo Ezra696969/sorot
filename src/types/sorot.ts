@@ -35,24 +35,22 @@ export interface TelemetryMetrics {
   visionMetrics: VisionMetrics | null;
 }
 
-export interface TriageQuestion {
+export interface AsrsItem {
   id: string;
-  category: 'attention' | 'impulsivity' | 'sleep_burnout' | 'history';
-  question: string;
-  contextHint: string;
-  options: {
-    label: string;
-    value: number; // 0..3
-    tag: 'adhd_trait' | 'situational' | 'neutral';
-  }[];
+  number: number;
+  part: 'A' | 'B';
+  domain: 'inattention' | 'hyperactivity';
+  text: string;
+  positiveThreshold: 2 | 3;
 }
 
-export interface TriageAnswer {
-  questionId: string;
-  category: TriageQuestion['category'];
-  value: number;
-  tag: 'adhd_trait' | 'situational' | 'neutral';
-  label: string;
+export interface ClinicalScaleResponses {
+  asrs: Record<string, number>; // item id -> 0..4
+  dsmOnsetUnder12: 'yes' | 'unsure' | 'no';
+  dsmImpairmentAreas: number; // 0..3
+  sleepBurnout: number; // 0..3
+  anxiety: number; // 0..3
+  mood: number; // 0..3
 }
 
 export type ScreeningBand = 'Rendah' | 'Sedang (Perlu Observasi)' | 'Tinggi (Disarankan Konsultasi)';
@@ -68,6 +66,11 @@ export interface ExplainableReport {
   band: ScreeningBand;
   scorePercent: number;
   profile: DominantProfile;
+  asrsPartAPositiveCount: number;
+  asrsInattentionScore: number;
+  asrsHyperactivityScore: number;
+  dsmCriteriaMet: boolean;
+  differentialFlag: string | null;
   xaiFindings: {
     title: string;
     detail: string;

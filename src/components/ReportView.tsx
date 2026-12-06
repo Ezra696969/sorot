@@ -1,6 +1,17 @@
 import { useState } from 'react';
 import type { ExplainableReport, TelemetryMetrics } from '../types/sorot';
-import { Check, Copy, RotateCcw, Brain, Lightbulb, ShieldAlert } from 'lucide-react';
+import { generateLocalLlmSynthesis } from '../utils/localLlmClient';
+import {
+  Check,
+  Copy,
+  RotateCcw,
+  Brain,
+  Lightbulb,
+  ShieldAlert,
+  Cpu,
+  Loader2,
+  AlertCircle,
+} from 'lucide-react';
 
 interface ReportViewProps {
   metrics: TelemetryMetrics;
@@ -10,11 +21,30 @@ interface ReportViewProps {
 
 export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
   const [copied, setCopied] = useState(false);
+  const [ollamaModel, setOllamaModel] = useState('llama3.2:3b');
+  const [llmLoading, setLlmLoading] = useState(false);
+  const [llmText, setLlmText] = useState<string | null>(null);
+  const [llmError, setLlmError] = useState<string | null>(null);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(report.clinicalSummaryText);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleRunLocalLlm = async () => {
+    setLlmLoading(true);
+    setLlmError(null);
+    try {
+      const text = await generateLocalLlmSynthesis(metrics, report, ollamaModel);
+      setLlmText(text);
+    } catch (err) {
+      setLlmError(
+        err instanceof Error ? err.message : 'Gagal menghubungi server Ollama lokal.'
+      );
+    } finally {
+      setLlmLoading(false);
+    }
   };
 
   const validRtTrials = metrics.trials.filter(
@@ -42,6 +72,10 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
 
         <div className="metrics-strip">
           <div className="metric-pill">
+            <span className="m-label">WHO ASRS Part A</span>
+            <span className="m-val">{report.asrsPartAPositiveCount}/6</span>
+          </div>
+          <div className="metric-pill">
             <span className="m-label">Rata-rata Reaksi</span>
             <span className="m-val">{metrics.meanReactionTimeMs} ms</span>
           </div>
@@ -52,6 +86,10 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
           <div className="metric-pill">
             <span className="m-label">Kesalahan Impulsif</span>
             <span className="m-val">{metrics.commissionErrors}x</span>
+          </div>
+          <div className="metric-pill">
+            <span className="m-label">Mouse Jitter</span>
+            <span className="m-val">{metrics.mouseJitterEvents}x</span>
           </div>
           <div className="metric-pill">
             <span className="m-label">Focus Decay</span>
@@ -122,6 +160,61 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
 
       <div className="card-panel">
         <div className="section-title">
+          <Cpu size={18} />
+          <h3>Sintesis Naratif Local AI (Ollama — Gratis Tanpa API Berbayar)</h3>
+        </div>
+        <p className="panel-desc">
+          Opsional untuk prototipe: jalankan LLM lokal di perangkat Anda agar ringkasan klinis
+          disusun oleh AI generatif tanpa biaya token. Ketika aplikasi sudah masuk tahap produksi
+          dan memiliki revenue, endpoint ini dapat diganti ke Cloud LLM API (Gemini / OpenAI).
+        </p>
+
+        <div className="ollama-controls">
+          <input
+            type="text"
+            className="ollama-input"
+            value={ollamaModel}
+            onChange={(e) => setOllamaModel(e.target.value)}
+            placeholder="llama3.2:3b"
+            aria-label="Nama model Ollama"
+          />
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={handleRunLocalLlm}
+            disabled={llmLoading}
+          >
+            {llmLoading ? (
+              <>
+                <Loader2 size={16} className="spin-icon" />
+                <span>Menganalisis dengan Local AI...</span>
+              </>
+            ) : (
+              <>
+                <Cpu size={16} />
+                <span>Analisis Naratif dengan Local AI (Ollama)</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {llmText && <div className="ollama-output">{llmText}</div>}
+
+        {llmError && (
+          <div className="camera-warning-box" style={{ marginTop: 12, marginBottom: 0 }}>
+            <AlertCircle size={16} />
+            <div className="camera-warning-content">
+              <span>{llmError}</span>
+              <code className="ollama-cmd-hint">
+                OLLAMA_ORIGINS=* ollama serve &amp;&amp; ollama run {ollamaModel || 'llama3.2:3b'}
+              </code>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="card-panel">
+        <div className="section-title">
           <Lightbulb size={18} />
           <h3>Rekomendasi Strategi Fokus Personal</h3>
         </div>
@@ -139,8 +232,9 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
       <div className="disclaimer-banner">
         <ShieldAlert size={18} />
         <span>
-          Hasil ini adalah <strong>skrining awal</strong>, bukan diagnosis medis. Anda dapat
-          menyalin ringkasan di bawah untuk dibawa ke psikolog atau psikiater.
+          Hasil ini adalah <strong>skrining awal</strong> berbasis WHO ASRS v1.1, DSM-5, dan
+          telemetri perilaku, bukan diagnosis medis. Anda dapat menyalin ringkasan di bawah untuk
+          dibawa ke psikolog atau psikiater.
         </span>
       </div>
 

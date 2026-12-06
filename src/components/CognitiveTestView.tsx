@@ -2,18 +2,20 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import type { CognitiveTrial, StimulusType, TelemetryMetrics } from '../types/sorot';
 import { computeTelemetryMetrics } from '../utils/adhdAnalyzer';
 import { useMediaPipeTracker } from '../hooks/useMediaPipeTracker';
-import { Zap, AlertCircle, Camera, ShieldCheck, Loader2 } from 'lucide-react';
+import { Zap, AlertCircle, Camera, ShieldCheck, Loader2, Clock } from 'lucide-react';
 
 interface CognitiveTestViewProps {
   onComplete: (metrics: TelemetryMetrics) => void;
 }
 
-const TOTAL_TRIALS = 20;
+type TestMode = 'standard' | 'quick';
+
 const STIMULUS_DURATION_MS = 950;
 const ISI_MS = 450;
 
 export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
-  const [phase, setPhase] = useState<'ready' | 'running'>('ready');
+  const [phase, setPhase] = useState<'ready' | 'calibrating' | 'running'>('ready');
+  const [testMode, setTestMode] = useState<TestMode>('standard');
   const [cameraEnabled, setCameraEnabled] = useState<boolean>(true);
   const [cameraActive, setCameraActive] = useState<boolean>(false);
   const [isPreparingCamera, setIsPreparingCamera] = useState<boolean>(false);
@@ -25,6 +27,8 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
     symbol: string;
   } | null>(null);
   const [feedback, setFeedback] = useState<'hit' | 'false_alarm' | null>(null);
+
+  const totalTrials = testMode === 'standard' ? 80 : 20;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraActiveRef = useRef<boolean>(false);
@@ -38,8 +42,15 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
   const jitterCountRef = useRef<number>(0);
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
 
-  const { status: trackerStatus, errorMessage, liveState, startCamera, startTracking, stopTracking } =
-    useMediaPipeTracker();
+  const {
+    status: trackerStatus,
+    errorMessage,
+    liveState,
+    startCamera,
+    calibrateBaseline,
+    startTracking,
+    stopTracking,
+  } = useMediaPipeTracker();
 
   const handleStartTest = async () => {
     setCameraWarning(null);
@@ -51,10 +62,14 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
       const ok = await startCamera(videoRef.current);
       setIsPreparingCamera(false);
 
-      if (ok) {
+      if (ok && videoRef.current) {
         cameraActiveRef.current = true;
         setCameraActive(true);
-        startTracking(videoRef.current);
+        setPhase('calibrating');
+        await calibrateBaseline(videoRef.current, 1800);
+        if (videoRef.current) {
+          startTracking(videoRef.current);
+        }
         setPhase('running');
       } else {
         cameraActiveRef.current = false;
@@ -123,7 +138,7 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
 
     const runTrial = (idx: number) => {
       if (cancelled) return;
-      if (idx >= TOTAL_TRIALS) {
+      if (idx >= totalTrials) {
         const visionMetrics = cameraActiveRef.current ? stopTracking() : null;
         const metrics = computeTelemetryMetrics(
           trialsRef.current,
@@ -179,7 +194,7 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
       window.clearTimeout(timer1);
       window.clearTimeout(timer2);
     };
-  }, [phase, onComplete, stopTracking]);
+  }, [phase, totalTrials, onComplete, stopTracking]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (phase !== 'running') return;
@@ -195,7 +210,7 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
 
   return (
     <div className="card-panel" onMouseMove={handleMouseMove}>
-      {/* Keep video element mounted so srcObject attaches reliably before transitioning to running */}
+      {/* Keep video element mounted across all phases so srcObject never drops */}
       <div className={phase === 'running' && cameraActive ? 'pip-camera-box' : 'pip-hidden'}>
         <video ref={videoRef} muted playsInline className="pip-video" />
         {phase === 'running' && cameraActive && (
@@ -216,13 +231,13 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
         )}
       </div>
 
-      {phase === 'ready' ? (
+      {phase === 'ready' && (
         <>
-          <div className="step-label">Langkah 1 dari 2 • Tes Kognitif Mikro</div>
+          <div className="step-label">Langkah 1 dari 2 • Tes Kognitif Mikro (CPT)</div>
           <h2>Aturan Main (Go / No-Go)</h2>
           <p className="panel-desc">
-            Tes ini berlangsung sekitar <strong>30 detik</strong> ({TOTAL_TRIALS} stimulus). AI akan
-            mengukur konsistensi waktu reaksi, impulsivitas, dan fokus visual Anda.
+            AI akan mengukur konsistensi waktu reaksi, kontrol impulsivitas, stabilitas kursor, dan
+            fokus visual Anda selama tugas berlangsung.
           </p>
 
           <div className="rules-box">
@@ -242,6 +257,36 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
             </div>
           </div>
 
+          <div className="mode-selector-block">
+            <div className="mode-selector-label">
+              <Clock size={15} />
+              <span>Pilih Mode Durasi Tes</span>
+            </div>
+            <div className="mode-grid">
+              <button
+                type="button"
+                className={`mode-card ${testMode === 'standard' ? 'active' : ''}`}
+                onClick={() => setTestMode('standard')}
+              >
+                <div className="mode-card-head">
+                  <strong>Standar (2 Menit)</strong>
+                  <span className="mode-badge">Direkomendasikan</span>
+                </div>
+                <p>80 stimulus • Lebih akurat memicu dan mendeteksi penurunan fokus (focus decay).</p>
+              </button>
+              <button
+                type="button"
+                className={`mode-card ${testMode === 'quick' ? 'active' : ''}`}
+                onClick={() => setTestMode('quick')}
+              >
+                <div className="mode-card-head">
+                  <strong>Demo Cepat (30 Detik)</strong>
+                </div>
+                <p>20 stimulus • Cocok untuk mencoba alur aplikasi atau presentasi singkat.</p>
+              </button>
+            </div>
+          </div>
+
           <div
             className={`camera-toggle-card ${cameraEnabled ? 'active' : ''}`}
             onClick={() => !isPreparingCamera && setCameraEnabled((prev) => !prev)}
@@ -254,8 +299,8 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
                 <span>Aktifkan AI Kamera (MediaPipe FaceLandmarker)</span>
               </div>
               <p className="camera-toggle-desc">
-                Mendeteksi pergeseran pandangan mata, kegelisahan kepala, dan frekuensi kedipan
-                secara real-time.
+                Termasuk kalibrasi netral 2 detik untuk melacak pergeseran pandangan, kegelisahan
+                kepala, dan kedipan secara real-time.
               </p>
               <div className="privacy-badge">
                 <ShieldCheck size={13} />
@@ -301,16 +346,28 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
             )}
           </button>
         </>
-      ) : (
+      )}
+
+      {phase === 'calibrating' && (
+        <div className="calibration-box">
+          <div className="step-label">Kalibrasi MediaPipe (2 Detik)</div>
+          <div className="calibration-crosshair">+</div>
+          <p className="calibration-hint">
+            Tatap titik tengah layar dengan posisi kepala netral dan santai...
+          </p>
+        </div>
+      )}
+
+      {phase === 'running' && (
         <>
           <div className="progress-header">
             <span>
-              Stimulus {trialIndex} / {TOTAL_TRIALS}
+              Stimulus {trialIndex} / {totalTrials}
             </span>
             <div className="progress-bar">
               <div
                 className="progress-fill"
-                style={{ width: `${(trialIndex / TOTAL_TRIALS) * 100}%` }}
+                style={{ width: `${(trialIndex / totalTrials) * 100}%` }}
               />
             </div>
           </div>

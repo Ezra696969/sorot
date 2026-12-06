@@ -1,26 +1,31 @@
 # Sorot — Skrining Atensi & ADHD Dewasa Muda Berbasis AI
 
-**Sorot** adalah aplikasi web skrining awal (*pre-screening*) kecenderungan ADHD untuk segmen **dewasa muda (19–35 tahun)**. Alih-alih hanya mengandalkan kuesioner statis, Sorot menggabungkan **tes kognitif mikro**, **telemetri perilaku**, dan **triase AI adaptif** dengan laporan **Explainable AI (XAI)** yang transparan.
+**Sorot** adalah aplikasi web skrining awal (*pre-screening*) kecenderungan ADHD untuk segmen **dewasa muda (19–35 tahun)**. Sorot menggabungkan **tes kognitif objektif (CPT)**, **Computer Vision lokal (MediaPipe)**, **skala psikometrik terstandar internasional (WHO ASRS v1.1 + DSM-5 + GAD-2/PHQ-2)**, dan **Explainable AI (XAI)** dengan dukungan opsional **Local LLM (Ollama)** tanpa biaya API.
 
-> **Disclaimer Medis:** Sorot adalah alat skrining awal berbasis riset perilaku, **bukan** alat diagnosis medis. Hasil skrining dirancang untuk membantu pengguna memahami pola fokus mereka dan menjadi ringkasan objektif saat berkonsultasi ke psikolog atau psikiater.
+> **Disclaimer Medis:** Sorot adalah alat skrining awal berbasis riset perilaku dan skala psikometrik terstandar, **bukan** alat diagnosis medis. Hasil skrining dirancang sebagai ringkasan objektif untuk dibawa saat berkonsultasi ke psikolog klinis atau psikiater.
 
 ---
 
 ## Fitur Utama
 
 1. **Tes Kognitif Mikro (Go / No-Go Continuous Performance Test)**
-   - Mengukur **Mean Reaction Time**, **Reaction Time Variability (RTV)**, **Omission Error** (kelalaian), **Commission Error** (impulsivitas), **Focus Decay** (penurunan fokus paruh kedua), dan **Mouse Jitter**.
-2. **Computer Vision Lokal di Browser (MediaPipe FaceLandmarker)**
-   - Opsional pelacakan webcam **100% lokal di browser** (tanpa mengirim video ke server) menggunakan `@mediapipe/tasks-vision`.
-   - Mendeteksi **Gaze Off-Screen** (pergeseran pandangan mata & orientasi kepala), **Head Micro-Fidgeting** (kegelisahan gerak kepala), dan **Blink Count**.
-2. **Triase AI Adaptif (*Smart Triage*)**
-   - Pertanyaan lanjutan menyesuaikan hasil tes kognitif pengguna untuk menyaring faktor tumpang tindih seperti **kurang tidur kronis** atau **burnout kerja**.
-3. **Laporan Explainable AI (XAI)**
+   - Tersedia **Mode Standar (2 Menit • 80 stimulus)** untuk mendeteksi *attention lapse* secara realistis dan **Mode Demo Cepat (30 Detik • 20 stimulus)**.
+   - Mengukur **Mean Reaction Time**, **Reaction Time Variability (RTV)**, **Omission Error**, **Commission Error**, **Focus Decay**, dan **Mouse Jitter** (kegelisahan kursor).
+2. **Computer Vision Lokal di Browser (MediaPipe FaceLandmarker + Kalibrasi)**
+   - Pelacakan webcam **100% lokal di browser** (tanpa mengirim video ke server) menggunakan `@mediapipe/tasks-vision`.
+   - Dilengkapi **kalibrasi posisi netral 2 detik** sebelum tes dimulai.
+   - Mendeteksi **Gaze Off-Screen**, **Head Micro-Fidgeting**, dan **Blink Count**.
+3. **Skala Klinis Terstandar (WHO ASRS v1.1 + DSM-5 + Penyaring Pembanding)**
+   - **18 item resmi WHO ASRS v1.1** (Bagian A 6 indikator inti + Bagian B 12 indikator lanjutan) untuk domain *Inattention* dan *Hyperactivity/Impulsivity*.
+   - Validasi **kriteria DSM-5**: onset gejala < 12 tahun dan dampak di ≥ 2 area hidup.
+   - Penyaring pembanding **Tidur/Burnout**, **GAD-2** (kecemasan), dan **PHQ-2** (mood) untuk menekan *false positive*.
+4. **Laporan Explainable AI (XAI) & Rekomendasi Personal**
    - Grafik tren waktu reaksi per stimulus.
-   - Penjelasan naratif mengapa AI memberikan skor dan profil dominan (*Inattentive*, *Impulsif*, *Kombinasi*, atau *Kelelahan Situasional*).
-   - Tombol **"Salin Ringkasan untuk Psikolog"** untuk memudahkan konsultasi profesional.
-4. **Rekomendasi Strategi Fokus Personal**
-   - Saran praktis berbasis bukti (*Micro-Sprint*, *Body Doubling*, *Visual Cue*).
+   - Penjelasan transparan per indikator dan rekomendasi strategi fokus yang disesuaikan dengan profil dominan pengguna.
+   - Tombol **"Salin Ringkasan untuk Psikolog"**.
+5. **Sintesis Naratif Local AI (Ollama — Gratis untuk Prototipe)**
+   - Terhubung ke server lokal **Ollama** (`http://localhost:11434`) untuk merangkum metrik terukur secara naratif tanpa biaya API berbayar.
+   - Di tahap produksi (*revenue*), endpoint ini dapat langsung diganti dengan Cloud LLM API (Gemini / OpenAI).
 
 ---
 
@@ -37,8 +42,15 @@ Untuk build produksi:
 npm run build
 ```
 
----
+### Mengaktifkan Local AI (Ollama) — Opsional
+Agar browser dapat memanggil Ollama di `localhost:11434`, aktifkan izin CORS lokal:
 
-## Rencana Pengembangan Selanjutnya
-- Integrasi **LLM API** (misalnya Gemini API) untuk wawancara triase berbasis percakapan bebas (teks & suara).
-- Ekspor laporan **PDF** resmi untuk psikolog/psikiater.
+**Windows (PowerShell):**
+```powershell
+$env:OLLAMA_ORIGINS="*"
+ollama serve
+```
+Di terminal lain, pastikan model ringan sudah tersedia:
+```powershell
+ollama run llama3.2:3b
+```
