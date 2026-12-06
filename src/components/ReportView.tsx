@@ -11,6 +11,10 @@ import {
   Cpu,
   Loader2,
   AlertCircle,
+  Printer,
+  Stethoscope,
+  BarChart3,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 interface ReportViewProps {
@@ -52,11 +56,29 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
   );
 
   const maxRt = Math.max(600, ...validRtTrials.map((t) => t.reactionTimeMs || 0));
+  const maxImpact = Math.max(
+    0.5,
+    ...report.featureContributions.map((f) => Math.abs(f.impact))
+  );
 
   return (
     <div className="report-container">
       <div className="report-header-card">
-        <div className="report-badge">Hasil Skrining Sorot (Explainable AI)</div>
+        <div className="report-top-badges">
+          <div className="report-badge">
+            Trained Logistic ML • Test Acc {report.mlModelMeta.accuracy}% • ROC-AUC{' '}
+            {report.mlModelMeta.rocAuc}
+          </div>
+          <div
+            className={`consistency-badge ${
+              report.consistencyStatus === 'Konsisten' ? 'ok' : 'warn'
+            }`}
+            title={report.consistencyDetail}
+          >
+            Konsistensi: {report.consistencyStatus}
+          </div>
+        </div>
+
         <div className="score-row">
           <div>
             <h2 className="report-band">{report.band}</h2>
@@ -64,11 +86,23 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
               Profil Dominan: <strong>{report.profile}</strong>
             </p>
           </div>
-          <div className="score-circle">
-            <span className="score-num">{report.scorePercent}</span>
-            <span className="score-denom">/100</span>
+          <div className={`score-circle ${report.scorePercent >= 75 ? 'high-risk' : ''}`}>
+            <span className="score-num">{report.scorePercent}%</span>
+            <span className="score-denom">Risiko ML</span>
           </div>
         </div>
+
+        {report.scorePercent >= 75 && (
+          <div className="high-risk-callout">
+            <Stethoscope size={18} />
+            <div>
+              <strong>Sangat Disarankan Konsultasi Dokter / Psikolog (≥ 75%):</strong> Kombinasi
+              skala klinis dan performa fungsi eksekutif Anda menunjukkan indikasi kuat. Bawa
+              ringkasan laporan ini ke psikolog klinis atau psikiater untuk evaluasi diagnostik
+              resmi.
+            </div>
+          </div>
+        )}
 
         <div className="metrics-strip">
           <div className="metric-pill">
@@ -76,24 +110,24 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
             <span className="m-val">{report.asrsPartAPositiveCount}/6</span>
           </div>
           <div className="metric-pill">
-            <span className="m-label">Rata-rata Reaksi</span>
-            <span className="m-val">{metrics.meanReactionTimeMs} ms</span>
-          </div>
-          <div className="metric-pill">
             <span className="m-label">Variabilitas (RTV)</span>
             <span className="m-val">±{metrics.reactionTimeVariabilityMs} ms</span>
           </div>
           <div className="metric-pill">
-            <span className="m-label">Kesalahan Impulsif</span>
+            <span className="m-label">Impulsif (CPT)</span>
             <span className="m-val">{metrics.commissionErrors}x</span>
+          </div>
+          <div className="metric-pill">
+            <span className="m-label">Stroop Interferensi</span>
+            <span className="m-val">{metrics.stroop.interferenceMs} ms</span>
+          </div>
+          <div className="metric-pill">
+            <span className="m-label">Deviasi Waktu</span>
+            <span className="m-val">{metrics.timeEstimation.meanAbsoluteErrorPercent}%</span>
           </div>
           <div className="metric-pill">
             <span className="m-label">Mouse Jitter</span>
             <span className="m-val">{metrics.mouseJitterEvents}x</span>
-          </div>
-          <div className="metric-pill">
-            <span className="m-label">Focus Decay</span>
-            <span className="m-val">{metrics.focusDecayPercent}%</span>
           </div>
           {metrics.visionMetrics?.enabled && (
             <>
@@ -113,9 +147,67 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
         </div>
       </div>
 
+      <div className="card-panel">
+        <div className="section-title">
+          <BarChart3 size={18} />
+          <h3>Pemetaan Profil Fungsi Eksekutif (5 Domain)</h3>
+        </div>
+        <p className="panel-desc">
+          Skor kekuatan performa objektif di tiap domain eksekutif (semakin tinggi semakin stabil).
+        </p>
+        <div className="exec-grid">
+          {report.executiveProfile.map((dom) => (
+            <div key={dom.domain} className="exec-row">
+              <div className="exec-row-head">
+                <span>{dom.domain}</span>
+                <span className={`exec-status status-${dom.status.replace(/\s+/g, '-').toLowerCase()}`}>
+                  {dom.score}/100 • {dom.status}
+                </span>
+              </div>
+              <div className="exec-bar-bg">
+                <div
+                  className={`exec-bar-fill status-${dom.status.replace(/\s+/g, '-').toLowerCase()}`}
+                  style={{ width: `${dom.score}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="card-panel">
+        <div className="section-title">
+          <SlidersHorizontal size={18} />
+          <h3>Kontribusi Fitur Model ML (SHAP-Style XAI)</h3>
+        </div>
+        <p className="panel-desc">
+          Faktor terbesar yang mendorong probabilitas risiko ML Anda naik (merah) atau turun
+          (hijau).
+        </p>
+        <div className="shap-list">
+          {report.featureContributions.map((feat) => {
+            const widthPct = Math.max(8, Math.round((Math.abs(feat.impact) / maxImpact) * 100));
+            return (
+              <div key={feat.label} className="shap-row">
+                <div className="shap-label">{feat.label}</div>
+                <div className="shap-bar-track">
+                  <div
+                    className={`shap-bar-fill ${feat.direction}`}
+                    style={{ width: `${widthPct}%` }}
+                  />
+                </div>
+                <div className={`shap-val ${feat.direction}`}>
+                  {feat.impact >= 0 ? `+${feat.impact}` : feat.impact}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {validRtTrials.length > 1 && (
         <div className="card-panel">
-          <h3>Grafik Konsistensi Waktu Reaksi (ms)</h3>
+          <h3>Grafik Konsistensi Waktu Reaksi CPT (ms)</h3>
           <p className="panel-desc">
             Lonjakan grafik menunjukkan momen ketika fokus sempat melambat atau terdistraksi.
           </p>
@@ -146,7 +238,7 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
       <div className="card-panel">
         <div className="section-title">
           <Brain size={18} />
-          <h3>Mengapa AI Memberikan Hasil Ini? (XAI)</h3>
+          <h3>Mengapa AI Memberikan Hasil Ini? (Detail XAI)</h3>
         </div>
         <div className="xai-list">
           {report.xaiFindings.map((item, idx) => (
@@ -158,7 +250,33 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
         </div>
       </div>
 
-      <div className="card-panel">
+      <div className="card-panel bridge-card">
+        <div className="section-title">
+          <Stethoscope size={18} />
+          <h3>Jembatan Menuju Psikolog / Psikiater</h3>
+        </div>
+        <p className="panel-desc">
+          Gunakan ringkasan objektif ini untuk mempercepat asesmen klinis. Berikut checklist
+          persiapan sebelum konsultasi:
+        </p>
+        <ul className="bridge-checklist">
+          <li>
+            <strong>1. Bawa Bukti Onset Masa Kecil:</strong> Siapkan rapor SD/SMP atau catatan
+            orang tua terkait kesulitan fokus sejak kecil (syarat evaluasi DSM-5).
+          </li>
+          <li>
+            <strong>2. Lampirkan Laporan PDF Sorot:</strong> Klik tombol cetak/simpan PDF di bawah
+            agar psikolog langsung melihat skor WHO ASRS v1.1 dan data performa eksekutif Anda.
+          </li>
+          <li>
+            <strong>3. Pilihan Jalur Konsultasi di Indonesia:</strong> Poli Jiwa RSUD/RSJ via
+            rujukan <strong>BPJS Kesehatan</strong>, direktori psikolog klinis resmi{' '}
+            <strong>HIMPSI</strong>, atau telekonsultasi (Halodoc / Ibunda.id / Bicarakan.id).
+          </li>
+        </ul>
+      </div>
+
+      <div className="card-panel no-print">
         <div className="section-title">
           <Cpu size={18} />
           <h3>Sintesis Naratif Local AI (Ollama — Gratis Tanpa API Berbayar)</h3>
@@ -232,16 +350,19 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
       <div className="disclaimer-banner">
         <ShieldAlert size={18} />
         <span>
-          Hasil ini adalah <strong>skrining awal</strong> berbasis WHO ASRS v1.1, DSM-5, dan
-          telemetri perilaku, bukan diagnosis medis. Anda dapat menyalin ringkasan di bawah untuk
-          dibawa ke psikolog atau psikiater.
+          Hasil ini adalah <strong>pemetaan profil eksekutif &amp; skrining awal</strong> berbasis
+          WHO ASRS v1.1, DSM-5, baterai kognitif, dan model ML terlatih — bukan diagnosis medis.
         </span>
       </div>
 
-      <div className="report-actions">
-        <button className="primary-btn" onClick={handleCopy}>
+      <div className="report-actions no-print">
+        <button className="primary-btn" onClick={() => window.print()}>
+          <Printer size={16} />
+          <span>Cetak / Simpan PDF Klinis</span>
+        </button>
+        <button className="secondary-btn" onClick={handleCopy}>
           {copied ? <Check size={16} /> : <Copy size={16} />}
-          <span>{copied ? 'Ringkasan Disalin!' : 'Salin Ringkasan untuk Psikolog'}</span>
+          <span>{copied ? 'Ringkasan Disalin!' : 'Salin Teks Ringkasan'}</span>
         </button>
         <button className="secondary-btn" onClick={onRestart}>
           <RotateCcw size={16} />

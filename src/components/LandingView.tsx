@@ -9,7 +9,7 @@ export function LandingView({ onStart }: LandingViewProps) {
     <div className="hero-container">
       <div className="badge-pill">
         <Sparkles size={14} />
-        <span>Skrining Atensi &amp; Fokus Dewasa Muda (19–35 Tahun)</span>
+        <span>Pemetaan Profil Fungsi Eksekutif &amp; Skrining Risiko ADHD Dewasa Muda</span>
       </div>
 
       <h1 className="hero-title">
@@ -17,9 +17,11 @@ export function LandingView({ onStart }: LandingViewProps) {
       </h1>
 
       <p className="hero-subtitle">
-        Bukan sekadar kuesioner biasa. Sorot menggabungkan <strong>tes kognitif mikro</strong>,{' '}
-        <strong>telemetri perilaku</strong>, dan <strong>triase AI adaptif</strong> untuk memetakan
-        kecenderungan ADHD dewasa secara objektif dan transparan.
+        Bukan sekadar kuesioner biasa. Sorot memadukan{' '}
+        <strong>baterai 3 tes fungsi eksekutif</strong>,{' '}
+        <strong>Computer Vision MediaPipe</strong>, <strong>skala klinis WHO ASRS v1.1 + DSM-5</strong>,
+        dan <strong>Machine Learning terlatih</strong> untuk memetakan risiko ADHD dewasa secara
+        objektif dan transparan.
       </p>
 
       <div className="feature-grid">
@@ -27,10 +29,10 @@ export function LandingView({ onStart }: LandingViewProps) {
           <div className="feature-icon">
             <Activity size={20} />
           </div>
-          <h3>1. Tes Fokus Mikro</h3>
+          <h3>1. Baterai Fungsi Eksekutif</h3>
           <p>
-            Uji reaksi cepat (Go/No-Go) selama ~40 detik untuk mengukur konsistensi atensi dan
-            kontrol impulsivitas.
+            Kombinasi Go/No-Go CPT, Stroop Test, dan Persepsi Waktu plus pelacakan kursor &amp;
+            kamera MediaPipe lokal.
           </p>
         </div>
 
@@ -38,10 +40,10 @@ export function LandingView({ onStart }: LandingViewProps) {
           <div className="feature-icon">
             <Brain size={20} />
           </div>
-          <h3>2. Triase AI Adaptif</h3>
+          <h3>2. Skala WHO ASRS &amp; ML Terlatih</h3>
           <p>
-            Pertanyaan lanjutan yang menyesuaikan hasil tes Anda untuk membedakan ADHD dari{' '}
-            <em>burnout</em> atau kurang tidur.
+            18 item standar WHO + validasi DSM-5 + penyaring tidur/kecemasan yang dianalisis oleh
+            model ML klasifikasi terlatih.
           </p>
         </div>
 
@@ -49,23 +51,24 @@ export function LandingView({ onStart }: LandingViewProps) {
           <div className="feature-icon">
             <ShieldCheck size={20} />
           </div>
-          <h3>3. Laporan Explainable AI</h3>
+          <h3>3. Jembatan ke Psikolog</h3>
           <p>
-            Ringkasan transparan berisi alasan di balik skor Anda, siap dibawa saat konsultasi ke
-            psikolog/psikiater.
+            Peta 5 domain eksekutif, penjelasan SHAP-style XAI, dan ringkasan siap cetak PDF untuk
+            konsultasi dokter/psikolog.
           </p>
         </div>
       </div>
 
       <button className="primary-btn" onClick={onStart}>
-        <span>Mulai Skrining Sekarang</span>
+        <span>Mulai Pemetaan Sekarang</span>
         <ArrowRight size={18} />
       </button>
 
       <p className="disclaimer-text">
-        <strong>Catatan Penting:</strong> Sorot adalah alat skrining awal berbasis riset perilaku,{' '}
-        <strong>bukan</strong> alat diagnosis medis. Konsultasikan hasil dengan psikolog klinis
-        atau psikiater.
+        <strong>Catatan Penting:</strong> Sorot adalah alat pemetaan fungsi eksekutif &amp;
+        skrining awal berbasis riset, <strong>bukan</strong> alat diagnosis medis. Skor{' '}
+        <strong>≥ 75%</strong> sangat disarankan untuk ditindaklanjuti dengan konsultasi psikolog
+        klinis atau psikiater.
       </p>
     </div>
   );

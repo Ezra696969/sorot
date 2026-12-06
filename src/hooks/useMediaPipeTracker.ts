@@ -51,6 +51,7 @@ export function useMediaPipeTracker() {
   const blinkCountRef = useRef<number>(0);
 
   const wasLookingAwayRef = useRef<boolean>(false);
+  const consecutiveOffFramesRef = useRef<number>(0);
   const wasBlinkingRef = useRef<boolean>(false);
   const prevNosePosRef = useRef<{ x: number; y: number } | null>(null);
   const baselineYawRef = useRef<number>(0);
@@ -192,6 +193,7 @@ export function useMediaPipeTracker() {
     headFidgetEventsRef.current = 0;
     blinkCountRef.current = 0;
     wasLookingAwayRef.current = false;
+    consecutiveOffFramesRef.current = 0;
     wasBlinkingRef.current = false;
     prevNosePosRef.current = null;
     lastTickRef.current = 0;
@@ -217,24 +219,19 @@ export function useMediaPipeTracker() {
         const blendshapes = result.faceBlendshapes?.[0]?.categories;
 
         let faceDetected = false;
-        let lookingAway = false;
+        let rawLookingAway = false;
 
         if (!landmarks || landmarks.length < 455) {
-          lookingAway = true;
+          rawLookingAway = true;
           prevNosePosRef.current = null;
         } else {
           faceDetected = true;
 
-          // 1. Eye gaze blendshapes check
-          let gazeExceedsThreshold = false;
+          // 1. Check blink FIRST so eyelid closure never triggers false eyeLookDown alerts
           let eyeBlinkLeft = 0;
           let eyeBlinkRight = 0;
-
           if (blendshapes) {
             for (const cat of blendshapes) {
-              if (GAZE_BLENDSHAPE_KEYS.has(cat.categoryName) && cat.score > 0.55) {
-                gazeExceedsThreshold = true;
-              }
               if (cat.categoryName === 'eyeBlinkLeft') {
                 eyeBlinkLeft = cat.score;
               } else if (cat.categoryName === 'eyeBlinkRight') {
@@ -243,7 +240,25 @@ export function useMediaPipeTracker() {
             }
           }
 
-          // 2. Horizontal head yaw estimate from nose tip vs cheek midpoint
+          const isBlinking = eyeBlinkLeft > 0.5 || eyeBlinkRight > 0.5;
+          const bothEyesClosed = eyeBlinkLeft > 0.55 && eyeBlinkRight > 0.55;
+          if (!wasBlinkingRef.current && bothEyesClosed) {
+            blinkCountRef.current += 1;
+          }
+          wasBlinkingRef.current = bothEyesClosed;
+
+          // 2. Eye gaze blendshapes (only evaluated when NOT blinking)
+          let gazeExceedsThreshold = false;
+          if (!isBlinking && blendshapes) {
+            for (const cat of blendshapes) {
+              if (GAZE_BLENDSHAPE_KEYS.has(cat.categoryName) && cat.score > 0.55) {
+                gazeExceedsThreshold = true;
+                break;
+              }
+            }
+          }
+
+          // 3. Horizontal head yaw estimate from nose tip vs cheek midpoint
           const nose = landmarks[1];
           const leftCheek = landmarks[234];
           const rightCheek = landmarks[454];
@@ -252,10 +267,10 @@ export function useMediaPipeTracker() {
           const yawOffset = faceWidth > 0.01 ? (nose.x - cheekMidX) / faceWidth : 0;
 
           if (gazeExceedsThreshold || Math.abs(yawOffset - baselineYawRef.current) > 0.25) {
-            lookingAway = true;
+            rawLookingAway = true;
           }
 
-          // 3. Micro-fidgeting detection (nose movement between consecutive detected frames)
+          // 4. Micro-fidgeting detection (nose movement between consecutive detected frames)
           if (prevNosePosRef.current) {
             const dx = nose.x - prevNosePosRef.current.x;
             const dy = nose.y - prevNosePosRef.current.y;
@@ -265,14 +280,15 @@ export function useMediaPipeTracker() {
             }
           }
           prevNosePosRef.current = { x: nose.x, y: nose.y };
-
-          // 4. Blink detection on rising edge
-          const isBlinking = eyeBlinkLeft > 0.55 && eyeBlinkRight > 0.55;
-          if (!wasBlinkingRef.current && isBlinking) {
-            blinkCountRef.current += 1;
-          }
-          wasBlinkingRef.current = isBlinking;
         }
+
+        // 5. 400ms sustained distraction debounce (4 consecutive frames at ~100ms)
+        if (rawLookingAway) {
+          consecutiveOffFramesRef.current += 1;
+        } else {
+          consecutiveOffFramesRef.current = 0;
+        }
+        const lookingAway = consecutiveOffFramesRef.current >= 4;
 
         if (lookingAway) {
           offScreenFramesRef.current += 1;

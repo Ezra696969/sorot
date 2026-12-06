@@ -1,0 +1,101 @@
+{
+  "modelType": "L2-Regularized Logistic Regression",
+  "samples": 2400,
+  "trainSamples": 1920,
+  "testSamples": 480,
+  "accuracy": 0.9917,
+  "rocAuc": 0.9996,
+  "features": [
+    {
+      "key": "asrsPartA",
+      "label": "Skor WHO ASRS Part A"
+    },
+    {
+      "key": "asrsInattention",
+      "label": "Gejala Inattention (ASRS)"
+    },
+    {
+      "key": "asrsHyperactivity",
+      "label": "Gejala Hiperaktivitas (ASRS)"
+    },
+    {
+      "key": "dsmOnsetScore",
+      "label": "Onset Masa Kecil (<12 th)"
+    },
+    {
+      "key": "dsmImpairmentAreas",
+      "label": "Area Hidup Terdampak (DSM-5)"
+    },
+    {
+      "key": "differentialLoad",
+      "label": "Beban Tidur / Stres / Mood"
+    },
+    {
+      "key": "rtvMs",
+      "label": "Variabilitas Waktu Reaksi (RTV)"
+    },
+    {
+      "key": "omissionRate",
+      "label": "Kelalaian Respons (Omission)"
+    },
+    {
+      "key": "commissionRate",
+      "label": "Respons Impulsif (Commission)"
+    },
+    {
+      "key": "stroopInterferenceMs",
+      "label": "Interferensi Kognitif (Stroop)"
+    },
+    {
+      "key": "timeErrorPercent",
+      "label": "Kesalahan Persepsi Waktu"
+    },
+    {
+      "key": "motorGazeComposite",
+      "label": "Kegelisahan Motorik & Pandangan"
+    }
+  ],
+  "means": [
+    3.247396,
+    17.660417,
+    14.45625,
+    0.475521,
+    1.551042,
+    3.555729,
+    121.203652,
+    0.135476,
+    0.146579,
+    125.535497,
+    21.631006,
+    0.443273
+  ],
+  "stds": [
+    1.736778,
+    8.135013,
+    7.715593,
+    0.433824,
+    0.996086,
+    2.336758,
+    42.906621,
+    0.095389,
+    0.109016,
+    64.648224,
+    11.95212,
+    0.243543
+  ],
+  "weights": [
+    0.510344,
+    0.651938,
+    0.374331,
+    1.41088,
+    0.489945,
+    -0.640223,
+    0.294398,
+    0.3442,
+    0.412606,
+    0.379006,
+    0.477761,
+    0.593659
+  ],
+  "bias": -0.375132
+}

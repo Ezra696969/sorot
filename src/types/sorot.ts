@@ -19,6 +19,20 @@ export interface VisionMetrics {
   blinkCount: number;
 }
 
+export interface StroopMetrics {
+  totalTrials: number;
+  accuracyPercent: number;
+  congruentMeanRtMs: number;
+  incongruentMeanRtMs: number;
+  interferenceMs: number;
+}
+
+export interface TimeEstimationMetrics {
+  rounds: number;
+  meanAbsoluteErrorPercent: number;
+  biasDirection: 'underestimate' | 'overestimate' | 'accurate';
+}
+
 export interface TelemetryMetrics {
   totalTrials: number;
   meanReactionTimeMs: number;
@@ -33,6 +47,8 @@ export interface TelemetryMetrics {
   mouseJitterEvents: number;
   trials: CognitiveTrial[];
   visionMetrics: VisionMetrics | null;
+  stroop: StroopMetrics;
+  timeEstimation: TimeEstimationMetrics;
 }
 
 export interface AsrsItem {
@@ -71,6 +87,23 @@ export interface ExplainableReport {
   asrsHyperactivityScore: number;
   dsmCriteriaMet: boolean;
   differentialFlag: string | null;
+  consistencyStatus: 'Konsisten' | 'Perlu Verifikasi (Jawaban Kurang Konsisten)';
+  consistencyDetail: string;
+  mlModelMeta: {
+    accuracy: number;
+    rocAuc: number;
+    samples: number;
+  };
+  featureContributions: {
+    label: string;
+    impact: number;
+    direction: 'increase' | 'decrease';
+  }[];
+  executiveProfile: {
+    domain: string;
+    score: number;
+    status: 'Kuat' | 'Cukup' | 'Perlu Dukungan';
+  }[];
   xaiFindings: {
     title: string;
     detail: string;
