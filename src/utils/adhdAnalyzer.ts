@@ -328,8 +328,8 @@ export function generateExplainableReport(
 
   const xaiFindings: ExplainableReport['xaiFindings'] = [
     {
-      title: 'Klasifikasi Model ML Terlatih (Multimodal)',
-      detail: `Model Logistic Regression (terlatih pada ${ml.modelMeta.samples} sampel normatif, ROC-AUC ${ml.modelMeta.rocAuc}) memetakan probabilitas risiko ADHD sebesar ${scorePercent}% dari 12 fitur klinis & perilaku.`,
+      title: 'Klasifikasi Model ML Terlatih (Dataset Klinis HYPERAKTIV)',
+      detail: `Model Logistic Regression dilatih murni pada ${ml.modelMeta.samples} pasien klinis asli (${ml.modelMeta.adhdCount} ADHD, ${ml.modelMeta.controlCount} Kontrol) dari dataset HYPERAKTIV (Hicks et al., 2021, OSF: 10.17605/OSF.IO/3AGWR) dengan ${ml.modelMeta.validationMethod} (CV Acc ${ml.modelMeta.accuracy}%, ROC-AUC ${ml.modelMeta.rocAuc}), menghasilkan probabilitas risiko ${scorePercent}%.`,
       severity: scorePercent >= 75 ? 'high' : scorePercent >= 45 ? 'moderate' : 'normal',
     },
     {
@@ -356,8 +356,8 @@ export function generateExplainableReport(
       severity: dsmCriteriaMet ? 'high' : clinical.dsmImpairmentAreas >= 2 ? 'moderate' : 'normal',
     },
     {
-      title: 'Tes Interferensi Kognitif (Stroop Test)',
-      detail: `Akurasi ${metrics.stroop.accuracyPercent}% dengan efek interferensi konflik warna sebesar ${metrics.stroop.interferenceMs} ms (rata-rata Incongruent ${metrics.stroop.incongruentMeanRtMs} ms vs Congruent ${metrics.stroop.congruentMeanRtMs} ms).`,
+      title: 'Observasi Suplemen: Tes Interferensi Kognitif (Stroop Test)',
+      detail: `Akurasi ${metrics.stroop.accuracyPercent}% dengan efek interferensi konflik warna sebesar ${metrics.stroop.interferenceMs} ms (rata-rata Incongruent ${metrics.stroop.incongruentMeanRtMs} ms vs Congruent ${metrics.stroop.congruentMeanRtMs} ms). Tidak masuk bobot ML; dilaporkan sebagai pemetaan fungsi eksekutif.`,
       severity:
         metrics.stroop.interferenceMs >= 160 || metrics.stroop.accuracyPercent < 80
           ? 'high'
@@ -366,14 +366,14 @@ export function generateExplainableReport(
           : 'normal',
     },
     {
-      title: 'Persepsi Waktu (Time Blindness Check)',
+      title: 'Observasi Suplemen: Persepsi Waktu (Time Blindness Check)',
       detail: `Rata-rata deviasi estimasi waktu sebesar ${metrics.timeEstimation.meanAbsoluteErrorPercent}% (${
         metrics.timeEstimation.biasDirection === 'underestimate'
           ? 'cenderung terlalu cepat menekan berhenti'
           : metrics.timeEstimation.biasDirection === 'overestimate'
           ? 'cenderung terlalu lambat / waktu terasa lebih pendek'
           : 'persepsi waktu akurat'
-      }).`,
+      }). Tidak masuk bobot ML; dilaporkan sebagai pemetaan fungsi eksekutif.`,
       severity:
         metrics.timeEstimation.meanAbsoluteErrorPercent >= 25
           ? 'high'
@@ -423,15 +423,17 @@ export function generateExplainableReport(
 
   const clinicalSummaryText = [
     `RINGKASAN PEMETAAN FUNGSI EKSEKUTIF & SKRINING ADHD — SOROT`,
-    `Probabilitas Risiko (ML Terlatih): ${scorePercent}% — ${band}`,
+    `Probabilitas Risiko ML (HYPERAKTIV Clinical Model, CV Acc ${ml.modelMeta.accuracy}%, ROC-AUC ${ml.modelMeta.rocAuc}): ${scorePercent}% — ${band}`,
+    `Sitasi Dataset ML: Hicks et al. (2021), HYPERAKTIV Adult ADHD Dataset, OSF https://doi.org/10.17605/OSF.IO/3AGWR`,
     `Profil Dominan: ${profile} | Konsistensi Jawaban: ${consistencyStatus}`,
     `WHO ASRS v1.1: Part A ${ml.asrsPartAPositiveCount}/6 positif | Inattention ${ml.asrsInattentionScore}/36 | Hyperactivity ${ml.asrsHyperactivityScore}/36`,
     `DSM-5 & Pembanding: Onset <12th (${clinical.dsmOnsetUnder12}), Area Terdampak ${clinical.dsmImpairmentAreas}${
       differentialFlag ? ` | Pembanding: ${differentialFlag}` : ''
     }`,
-    `Baterai Kognitif: CPT (${metrics.totalTrials} stim, Mean ${metrics.meanReactionTimeMs}ms, RTV ±${metrics.reactionTimeVariabilityMs}ms, Commission ${metrics.commissionErrors}x, Jitter ${metrics.mouseJitterEvents}x) | Stroop (Akurasi ${metrics.stroop.accuracyPercent}%, Interferensi ${metrics.stroop.interferenceMs}ms) | Time Error ${metrics.timeEstimation.meanAbsoluteErrorPercent}%`,
+    `CPT Go/No-Go (${metrics.totalTrials} stim): Mean ${metrics.meanReactionTimeMs}ms, RTV ±${metrics.reactionTimeVariabilityMs}ms, Omission ${metrics.omissionErrors}x, Commission ${metrics.commissionErrors}x`,
+    `Observasi Eksekutif Suplemen: Stroop (Akurasi ${metrics.stroop.accuracyPercent}%, Interferensi ${metrics.stroop.interferenceMs}ms) | Time Error ${metrics.timeEstimation.meanAbsoluteErrorPercent}% | Mouse Jitter ${metrics.mouseJitterEvents}x`,
     ...(visionSummaryLine ? [visionSummaryLine] : []),
-    `Catatan: Skrining awal berbasis WHO ASRS v1.1, DSM-5, baterai kognitif multi-tugas, dan ML terlatih — bukan diagnosis medis.`,
+    `Catatan: Skrining awal berbasis dataset klinis HYPERAKTIV, WHO ASRS v1.1, DSM-5, dan observasi eksekutif — bukan diagnosis medis.`,
   ].join('\n');
 
   return {

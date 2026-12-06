@@ -66,8 +66,8 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
       <div className="report-header-card">
         <div className="report-top-badges">
           <div className="report-badge">
-            Trained Logistic ML • Test Acc {report.mlModelMeta.accuracy}% • ROC-AUC{' '}
-            {report.mlModelMeta.rocAuc}
+            ML Terlatih (HYPERAKTIV Clinical Data • N={report.mlModelMeta.samples} • 5-Fold CV Acc{' '}
+            {report.mlModelMeta.accuracy}% • ROC-AUC {report.mlModelMeta.rocAuc})
           </div>
           <div
             className={`consistency-badge ${
@@ -78,6 +78,17 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
             Konsistensi: {report.consistencyStatus}
           </div>
         </div>
+        <p className="panel-desc" style={{ marginTop: 0, marginBottom: 14, fontSize: '0.8rem' }}>
+          Sumber data latih klinis asli:{' '}
+          <a
+            href="https://doi.org/10.17605/OSF.IO/3AGWR"
+            target="_blank"
+            rel="noreferrer"
+            style={{ color: 'var(--accent)' }}
+          >
+            HYPERAKTIV (Hicks et al., 2021, OSF: 10.17605/OSF.IO/3AGWR)
+          </a>
+        </p>
 
         <div className="score-row">
           <div>
@@ -181,8 +192,10 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
           <h3>Kontribusi Fitur Model ML (SHAP-Style XAI)</h3>
         </div>
         <p className="panel-desc">
-          Faktor terbesar yang mendorong probabilitas risiko ML Anda naik (merah) atau turun
-          (hijau).
+          Bobot model ML berasal murni dari 7 fitur klinis &amp; CPT pada pasien asli dataset{' '}
+          <strong>HYPERAKTIV</strong> (tanpa data karangan/sintetik). Sementara itu, tes{' '}
+          <strong>Stroop</strong>, <strong>Persepsi Waktu</strong>, <strong>Mouse Jitter</strong>,
+          dan <strong>MediaPipe</strong> ditampilkan sebagai observasi suplemen fungsi eksekutif.
         </p>
         <div className="shap-list">
           {report.featureContributions.map((feat) => {

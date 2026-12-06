@@ -5,9 +5,13 @@ import type { ClinicalScaleResponses, TelemetryMetrics } from '../types/sorot';
 export interface MlPredictionResult {
   probabilityPercent: number;
   modelMeta: {
+    datasetSource: string;
+    validationMethod: string;
     accuracy: number;
     rocAuc: number;
     samples: number;
+    adhdCount: number;
+    controlCount: number;
   };
   featureContributions: {
     label: string;
@@ -27,6 +31,14 @@ function sigmoid(z: number): number {
   return 1 / (1 + Math.exp(-clamp(z, -30, 30)));
 }
 
+/**
+ * Computes ADHD probability strictly using the 7 clinical & CPT features
+ * aligned 1:1 with the real open-access HYPERAKTIV patient dataset
+ * (Hicks et al., 2021, OSF: 10.17605/OSF.IO/3AGWR).
+ *
+ * No fabricated weights are applied to Stroop, Time Estimation, Mouse Jitter, or MediaPipe;
+ * those are reported separately as supplementary executive-function observations.
+ */
 export function predictAdhdRisk(
   metrics: TelemetryMetrics,
   clinical: ClinicalScaleResponses
@@ -47,44 +59,22 @@ export function predictAdhdRisk(
     }
   }
 
-  const dsmOnsetScore =
-    clinical.dsmOnsetUnder12 === 'yes'
-      ? 1
-      : clinical.dsmOnsetUnder12 === 'unsure'
-      ? 0.5
-      : 0;
-
-  const differentialLoad = clinical.sleepBurnout + clinical.anxiety + clinical.mood;
-
-  // Fair camera-off normalization:
-  // If MediaPipe camera is enabled, blend mouseJitter + gazeOffScreen + headFidget.
-  // If camera is off, rely cleanly on normalized mouseJitter so the user is NEVER penalized.
-  const mouseNorm = clamp(metrics.mouseJitterEvents / 28, 0, 1);
-  const vm = metrics.visionMetrics;
-  const motorGazeComposite =
-    vm && vm.enabled
-      ? clamp(
-          mouseNorm * 0.35 +
-            clamp(vm.gazeOffScreenPercent / 35, 0, 1) * 0.35 +
-            clamp(vm.headFidgetEvents / 14, 0, 1) * 0.3,
-          0,
-          1
-        )
-      : mouseNorm;
+  const asrsTotal = asrsInattentionScore + asrsHyperactivityScore; // 0..72
+  const anxietyNorm = clamp(clinical.anxiety / 3, 0, 1);
+  const depressionNorm = clamp(clinical.mood / 3, 0, 1);
+  const omissionPercent = metrics.omissionRate * 100;
+  const commissionPercent = metrics.commissionRate * 100;
+  const meanRtMs = metrics.meanReactionTimeMs > 0 ? metrics.meanReactionTimeMs : trainedModel.means[5];
+  const rtVariabilityMs = metrics.reactionTimeVariabilityMs;
 
   const rawFeatures = [
-    asrsPartAPositiveCount,
-    asrsInattentionScore,
-    asrsHyperactivityScore,
-    dsmOnsetScore,
-    clinical.dsmImpairmentAreas,
-    differentialLoad,
-    metrics.reactionTimeVariabilityMs,
-    metrics.omissionRate,
-    metrics.commissionRate,
-    metrics.stroop.interferenceMs,
-    metrics.timeEstimation.meanAbsoluteErrorPercent,
-    motorGazeComposite,
+    asrsTotal,
+    anxietyNorm,
+    depressionNorm,
+    omissionPercent,
+    commissionPercent,
+    meanRtMs,
+    rtVariabilityMs,
   ];
 
   let logit = trainedModel.bias;
@@ -110,11 +100,15 @@ export function predictAdhdRisk(
   return {
     probabilityPercent,
     modelMeta: {
-      accuracy: Math.round(trainedModel.accuracy * 100),
+      datasetSource: trainedModel.datasetSource,
+      validationMethod: trainedModel.validationMethod,
+      accuracy: Math.round(trainedModel.accuracy * 1000) / 10,
       rocAuc: trainedModel.rocAuc,
       samples: trainedModel.samples,
+      adhdCount: trainedModel.adhdCount,
+      controlCount: trainedModel.controlCount,
     },
-    featureContributions: contributions.slice(0, 6),
+    featureContributions: contributions,
     asrsPartAPositiveCount,
     asrsInattentionScore,
     asrsHyperactivityScore,

@@ -90,9 +90,13 @@ export interface ExplainableReport {
   consistencyStatus: 'Konsisten' | 'Perlu Verifikasi (Jawaban Kurang Konsisten)';
   consistencyDetail: string;
   mlModelMeta: {
+    datasetSource: string;
+    validationMethod: string;
     accuracy: number;
     rocAuc: number;
     samples: number;
+    adhdCount: number;
+    controlCount: number;
   };
   featureContributions: {
     label: string;
