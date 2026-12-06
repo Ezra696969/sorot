@@ -1,44 +1,58 @@
-# Sorot — Skrining Atensi & ADHD Dewasa Muda Berbasis AI
+# Kilas — Deteksi Dini ADHD Dewasa
 
-**Sorot** adalah aplikasi web skrining awal (*pre-screening*) kecenderungan ADHD untuk segmen **dewasa muda (19–35 tahun)**. Alih-alih hanya mengandalkan kuesioner statis, Sorot menggabungkan **tes kognitif mikro**, **telemetri perilaku**, dan **triase AI adaptif** dengan laporan **Explainable AI (XAI)** yang transparan.
+**Kilas** adalah aplikasi web deteksi dini (*pre-screening*) kecenderungan ADHD untuk orang dewasa (18 tahun ke atas). Kilas menggabungkan kuesioner skrining resmi (ASRS v1.1 Screener, PHQ-2, GAD-2), tiga tes fungsi eksekutif (Go/No-Go dengan pelacakan wajah MediaPipe, Stroop, estimasi waktu), dan model analisis faktor tahap 2, lalu menyusun laporan yang menjelaskan indikator spesifik plus ringkasan untuk psikolog.
 
-> **Disclaimer Medis:** Sorot adalah alat skrining awal berbasis riset perilaku, **bukan** alat diagnosis medis. Hasil skrining dirancang untuk membantu pengguna memahami pola fokus mereka dan menjadi ringkasan objektif saat berkonsultasi ke psikolog atau psikiater.
+> **Bukan alat diagnosis.** Hasil Kilas membantu pengguna memahami pola fokusnya dan menyiapkan asesmen lanjutan oleh psikolog klinis atau psikiater.
 
----
+## Alur
 
-## Fitur Utama
+1. **Persetujuan**: 3 pernyataan wajib dicentang (usia 18+, paham bukan diagnosis, setuju kamera aktif).
+2. **Kalibrasi kamera**: cek wajah, posisi, dan cahaya, lalu 8 detik menatap titik di tengah area tes. Hasilnya patokan arah pandang pribadi, sehingga lirikan wajar ke keyboard tidak dihitung terdistraksi.
+3. **Tes fokus (Go/No-Go)**: 8 stimulus latihan dengan umpan balik, lalu tes tanpa umpan balik.
+   - Mode demo 100 stimulus (±2,5 menit) atau penuh 400 stimulus (±10 menit).
+   - Persis 25% No-Go diacak, maksimal 2 No-Go beruntun, jeda antar stimulus diacak 900–1300 ms.
+   - Respons < 150 ms ditandai antisipatif (menebak) dan tidak dihitung ke waktu reaksi.
+   - Jeda otomatis kalau tab ditinggalkan.
+4. **Wawancara**: 6 pertanyaan berstruktur ASRS-5 (parafrase, belum tervalidasi), riwayat masa kecil, area dampak, tidur, dan stres. Bisa pilih opsi atau jawab bebas; jawaban bebas ditafsirkan lalu dikonfirmasi pengguna.
+5. **Laporan**: tingkat indikasi, tingkat per domain, grafik per menit, temuan yang bisa dijelaskan, catatan kehati-hatian, ringkasan untuk psikolog (PDF/.txt/salin), rujukan, pengingat tes ulang, dan riwayat lokal.
 
-1. **Tes Kognitif Mikro (Go / No-Go Continuous Performance Test)**
-   - Mengukur **Mean Reaction Time**, **Reaction Time Variability (RTV)**, **Omission Error** (kelalaian), **Commission Error** (impulsivitas), **Focus Decay** (penurunan fokus paruh kedua), dan **Mouse Jitter**.
-2. **Computer Vision Lokal di Browser (MediaPipe FaceLandmarker)**
-   - Opsional pelacakan webcam **100% lokal di browser** (tanpa mengirim video ke server) menggunakan `@mediapipe/tasks-vision`.
-   - Mendeteksi **Gaze Off-Screen** (pergeseran pandangan mata & orientasi kepala), **Head Micro-Fidgeting** (kegelisahan gerak kepala), dan **Blink Count**.
-2. **Triase AI Adaptif (*Smart Triage*)**
-   - Pertanyaan lanjutan menyesuaikan hasil tes kognitif pengguna untuk menyaring faktor tumpang tindih seperti **kurang tidur kronis** atau **burnout kerja**.
-3. **Laporan Explainable AI (XAI)**
-   - Grafik tren waktu reaksi per stimulus.
-   - Penjelasan naratif mengapa AI memberikan skor dan profil dominan (*Inattentive*, *Impulsif*, *Kombinasi*, atau *Kelelahan Situasional*).
-   - Tombol **"Salin Ringkasan untuk Psikolog"** untuk memudahkan konsultasi profesional.
-4. **Rekomendasi Strategi Fokus Personal**
-   - Saran praktis berbasis bukti (*Micro-Sprint*, *Body Doubling*, *Visual Cue*).
+## Dua tahap
 
----
+1. **Tahap 1 (semua orang):** skor resmi ASRS v1.1 Screener menentukan tingkat indikasi. Semua orang tetap mengerjakan 3 tes; kalau ASRS negatif tapi hasil tes menonjol, laporan memberi catatan untuk tes ulang/diskusi.
+2. **Tahap 2 (hanya ASRS ≥14, lihat `STAGE2_CONFIG`):** model regresi logistik dari data klinis HYPERAKTIV (`scripts/train_stage2_model.py` → `src/data/stage2Model.json`) menjelaskan faktor yang paling berperan dan arah rujukan. Model ini dilatih pada pasien klinik (ADHD vs gangguan psikiatri lain), karena itu hanya dipakai untuk orang yang sudah punya keluhan, dan tidak menampilkan probabilitas.
 
-## Menjalankan Secara Lokal
+Melatih ulang model tahap 2:
+
+```bash
+pip install pandas scikit-learn
+python3 scripts/train_stage2_model.py
+```
+
+## Privasi
+
+- Video tidak direkam dan tidak diunggah; hanya angka (landmark → arah pandang, gerak kepala, kedipan) yang dipakai.
+- Kamera dimatikan begitu tes selesai.
+- Riwayat disimpan di `localStorage` perangkat dan bisa dihapus dari halaman laporan.
+- Bila fitur AI diaktifkan, jawaban wawancara dikirim ke Gemini API untuk ditafsirkan (disebutkan di halaman persetujuan).
+
+## Skoring
+
+Skoring berbasis aturan yang transparan (`src/utils/adhdAnalyzer.ts`), semua patokan di `src/config.ts`. **Patokan masih sementara** dan harus dikalibrasi dengan data pilot (misalnya dibandingkan dengan ASRS-5 tervalidasi). LLM tidak pernah menghitung skor.
+
+## Menjalankan
 
 ```bash
 npm install
 npm run dev
 ```
 
-Untuk build produksi:
+Buka `http://localhost:5173` di Chrome lalu izinkan kamera. Butuh internet untuk memuat model MediaPipe.
+
+### Opsional: wawancara & narasi dengan AI
 
 ```bash
-npm run build
+cp .env.example .env.local
+# isi VITE_GEMINI_API_KEY di .env.local, lalu jalankan ulang npm run dev
 ```
 
----
-
-## Rencana Pengembangan Selanjutnya
-- Integrasi **LLM API** (misalnya Gemini API) untuk wawancara triase berbasis percakapan bebas (teks & suara).
-- Ekspor laporan **PDF** resmi untuk psikolog/psikiater.
+Tanpa key, aplikasi tetap jalan dengan penafsiran berbasis kata kunci. Key `VITE_` ikut terbawa ke browser, jadi hanya untuk demo; untuk produksi panggil lewat backend.

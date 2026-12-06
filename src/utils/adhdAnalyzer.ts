@@ -1,315 +1,382 @@
+import { INDICATOR_RANGES as R, TEST_CONFIG } from '../config';
+import { QUESTIONS } from '../data/triage';
+import { runStage2 } from './stage2';
+import type { ProfileKey } from '../data/profiles';
 import type {
-  CognitiveTrial,
-  ExplainableReport,
-  TelemetryMetrics,
+  AsrsStratum,
+  Band,
+  ExecutiveDomain,
+  Finding,
+  Level,
+  Report,
+  StroopResult,
+  TestMetrics,
+  TestResult,
+  TimeResult,
   TriageAnswer,
-  TriageQuestion,
-  VisionMetrics,
+  VisionSummary,
 } from '../types/sorot';
 
-export function computeTelemetryMetrics(
-  trials: CognitiveTrial[],
-  mouseJitterEvents: number,
-  visionMetrics: VisionMetrics | null = null
-): TelemetryMetrics {
-  const goTrials = trials.filter((t) => t.stimulus === 'go');
-  const nogoTrials = trials.filter((t) => t.stimulus === 'nogo');
+/**
+ * Logika penilaian Kilas, dua lapis:
+ *
+ * 1. HASIL SKRINING UTAMA = skoring resmi ASRS v1.1 Screener (pembaruan Harvard 2024):
+ *    jumlah 0–24, ≥14 positif. Ini satu-satunya bagian yang sudah tervalidasi, jadi
+ *    hanya ini yang menentukan tingkat indikasi.
+ * 2. PROFIL FUNGSI EKSEKUTIF dari tes objektif (Go/No-Go + kamera, Stroop, estimasi waktu).
+ *    Patokannya SEMENTARA (config.ts) dan belum divalidasi, jadi hanya bersifat deskriptif
+ *    dan TIDAK mengubah hasil skrining.
+ *
+ * Tidak ada model ML di sini: belum ada data berlabel diagnosis untuk melatihnya.
+ */
 
-  const validRts = trials
-    .filter((t) => t.stimulus === 'go' && t.responded && t.reactionTimeMs !== null)
-    .map((t) => t.reactionTimeMs as number);
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+const sd = (xs: number[]) => {
+  if (xs.length < 2) return 0;
+  const m = mean(xs);
+  return Math.sqrt(xs.reduce((a, v) => a + (v - m) ** 2, 0) / (xs.length - 1));
+};
+const norm = (v: number, [lo, hi]: readonly [number, number]) => Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+const level = (s: number): Level => (s >= 0.65 ? 'Tinggi' : s >= 0.4 ? 'Sedang' : 'Rendah');
+const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-  const meanRt =
-    validRts.length > 0
-      ? validRts.reduce((acc, v) => acc + v, 0) / validRts.length
-      : 0;
+export function computeTestMetrics(result: TestResult): TestMetrics {
+  const go = result.trials.filter((t) => t.stimulus === 'go');
+  const nogo = result.trials.filter((t) => t.stimulus === 'nogo');
+  const validRt = (ts: typeof go) =>
+    ts.filter((t) => t.responded && !t.anticipatory && t.rtMs !== null).map((t) => t.rtMs as number);
 
-  const variance =
-    validRts.length > 1
-      ? validRts.reduce((acc, v) => acc + Math.pow(v - meanRt, 2), 0) /
-        (validRts.length - 1)
-      : 0;
-  const rtv = Math.sqrt(variance);
+  const rts = validRt(go);
+  const meanRt = mean(rts);
+  const sdRt = sd(rts);
+  const half = Math.floor(go.length / 2);
+  const firstMean = mean(validRt(go.slice(0, half)));
+  const secondMean = mean(validRt(go.slice(half)));
 
-  const omissionErrors = goTrials.filter((t) => !t.responded).length;
-  const commissionErrors = nogoTrials.filter((t) => t.responded).length;
-
-  const omissionRate = goTrials.length > 0 ? omissionErrors / goTrials.length : 0;
-  const commissionRate = nogoTrials.length > 0 ? commissionErrors / nogoTrials.length : 0;
-
-  const mid = Math.floor(trials.length / 2);
-  const firstHalfRts = trials
-    .slice(0, mid)
-    .filter((t) => t.stimulus === 'go' && t.responded && t.reactionTimeMs !== null)
-    .map((t) => t.reactionTimeMs as number);
-  const secondHalfRts = trials
-    .slice(mid)
-    .filter((t) => t.stimulus === 'go' && t.responded && t.reactionTimeMs !== null)
-    .map((t) => t.reactionTimeMs as number);
-
-  const firstHalfMean =
-    firstHalfRts.length > 0
-      ? firstHalfRts.reduce((a, b) => a + b, 0) / firstHalfRts.length
-      : meanRt;
-  const secondHalfMean =
-    secondHalfRts.length > 0
-      ? secondHalfRts.reduce((a, b) => a + b, 0) / secondHalfRts.length
-      : meanRt;
-
-  const focusDecayPercent =
-    firstHalfMean > 0 ? ((secondHalfMean - firstHalfMean) / firstHalfMean) * 100 : 0;
+  const minutes = new Map<number, typeof result.trials>();
+  for (const t of result.trials) {
+    const m = Math.floor(t.onsetMs / 60000);
+    minutes.set(m, [...(minutes.get(m) ?? []), t]);
+  }
+  const perMinute = [...minutes.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([minute, ts]) => {
+      const g = ts.filter((t) => t.stimulus === 'go');
+      const r = validRt(g);
+      const m = mean(r);
+      return {
+        minute,
+        meanRt: Math.round(m),
+        cv: m > 0 ? Math.round((sd(r) / m) * 100) / 100 : 0,
+        omissions: g.filter((t) => !t.responded).length,
+        commissions: ts.filter((t) => t.stimulus === 'nogo' && t.responded).length,
+        offEvents: result.vision.perMinute.find((v) => v.minute === minute)?.offEvents ?? 0,
+      };
+    });
 
   return {
-    totalTrials: trials.length,
-    meanReactionTimeMs: Math.round(meanRt),
-    reactionTimeVariabilityMs: Math.round(rtv),
-    omissionErrors,
-    commissionErrors,
-    omissionRate,
-    commissionRate,
-    firstHalfMeanRtMs: Math.round(firstHalfMean),
-    secondHalfMeanRtMs: Math.round(secondHalfMean),
-    focusDecayPercent: Math.round(focusDecayPercent),
-    mouseJitterEvents,
-    trials,
-    visionMetrics,
+    goCount: go.length,
+    nogoCount: nogo.length,
+    meanRtMs: Math.round(meanRt),
+    sdRtMs: Math.round(sdRt),
+    rtCv: meanRt > 0 ? Math.round((sdRt / meanRt) * 100) / 100 : 0,
+    omissionRate: go.length ? go.filter((t) => !t.responded).length / go.length : 0,
+    commissionRate: nogo.length ? nogo.filter((t) => t.responded).length / nogo.length : 0,
+    anticipatoryCount: result.trials.filter((t) => t.anticipatory).length + result.strayResponses,
+    slowingPercent: firstMean > 0 ? Math.round(((secondMean - firstMean) / firstMean) * 100) : 0,
+    perMinute,
   };
 }
 
-export function buildAdaptiveQuestions(metrics: TelemetryMetrics): TriageQuestion[] {
-  const questions: TriageQuestion[] = [
-    {
-      id: 'q_history',
-      category: 'history',
-      question:
-        'Seberapa sering Anda merasa sulit mempertahankan fokus pada tugas rutin (kuliah/kerja) sejak usia remaja?',
-      contextHint: 'Membantu membedakan pola jangka panjang vs stres baru-baru ini.',
-      options: [
-        { label: 'Jarang atau hampir tidak pernah', value: 0, tag: 'neutral' },
-        { label: 'Kadang-kadang saat tugas sangat membosankan', value: 1, tag: 'neutral' },
-        { label: 'Sering, meski saya sudah mencoba fokus', value: 2, tag: 'adhd_trait' },
-        { label: 'Hampir selalu sejak dulu', value: 3, tag: 'adhd_trait' },
-      ],
-    },
-    {
-      id: 'q_sleep_burnout',
-      category: 'sleep_burnout',
-      question:
-        'Dalam 1–2 minggu terakhir, apakah Anda mengalami kurang tidur berat atau kelelahan kerja (burnout)?',
-      contextHint:
-        metrics.visionMetrics?.enabled && metrics.visionMetrics.gazeOffScreenEvents >= 2
-          ? `MediaPipe AI mendeteksi ${metrics.visionMetrics.gazeOffScreenEvents}x pandangan keluar layar selama tes.`
-          : metrics.focusDecayPercent > 12
-          ? `AI mendeteksi perlambatan fokus ${metrics.focusDecayPercent}% di paruh akhir tes.`
-          : 'Digunakan untuk menyaring faktor kelelahan situasional.',
-      options: [
-        { label: 'Tidak, tidur dan energi saya cukup baik', value: 0, tag: 'neutral' },
-        { label: 'Sedikit lelah, tapi masih normal', value: 1, tag: 'situational' },
-        { label: 'Ya, cukup berat dan mengganggu konsentrasi', value: 2, tag: 'situational' },
-        { label: 'Sangat berat (kurang tidur kronis / burnout)', value: 3, tag: 'situational' },
-      ],
-    },
-  ];
+const sumOf = (answers: TriageAnswer[], instrument: TriageAnswer['instrument']) =>
+  answers.filter((a) => a.instrument === instrument).reduce((s, a) => s + a.value, 0);
+const countOf = (answers: TriageAnswer[], instrument: TriageAnswer['instrument']) =>
+  answers.filter((a) => a.instrument === instrument).length;
 
-  if (metrics.commissionRate >= 0.15 || metrics.meanReactionTimeMs < 360) {
-    questions.push({
-      id: 'q_impulsivity',
-      category: 'impulsivity',
-      question:
-        'Saat berdiskusi atau membaca pesan, apakah Anda sering langsung merespons sebelum selesai membaca/mendengar?',
-      contextHint: `AI mendeteksi ${metrics.commissionErrors} respons impulsif pada stimulus pengecoh.`,
-      options: [
-        { label: 'Hampir tidak pernah', value: 0, tag: 'neutral' },
-        { label: 'Sesekali jika topik sangat menarik', value: 1, tag: 'neutral' },
-        { label: 'Sering, kadang baru sadar setelah mengirim/bicara', value: 2, tag: 'adhd_trait' },
-        { label: 'Sangat sering terjadi setiap hari', value: 3, tag: 'adhd_trait' },
-      ],
+function asrsStratum(total: number): AsrsStratum {
+  if (total >= 18) return 'Positif tinggi';
+  if (total >= 14) return 'Positif rendah';
+  if (total >= 10) return 'Negatif tinggi';
+  return 'Negatif rendah';
+}
+
+const EMPTY_STROOP: StroopResult = {
+  variant: 'warna',
+  trials: [],
+  congruentMeanRtMs: 0,
+  incongruentMeanRtMs: 0,
+  interferenceMs: 0,
+  accuracyPercent: 0,
+  incongruentAccuracyPercent: 0,
+};
+
+export function generateReport(
+  result: TestResult,
+  stroop: StroopResult | null,
+  time: TimeResult,
+  answers: TriageAnswer[]
+): Report {
+  const m = computeTestMetrics(result);
+  const v = result.vision;
+
+  // ---------- 1. skrining resmi ----------
+  const asrsTotal = sumOf(answers, 'asrs');
+  const asrsComplete = countOf(answers, 'asrs') === 6;
+  const stratum = asrsStratum(asrsTotal);
+  const asrsPositive = asrsTotal >= 14;
+  const phq2 = countOf(answers, 'phq2') === 2 ? sumOf(answers, 'phq2') : null;
+  const gad2 = countOf(answers, 'gad2') === 2 ? sumOf(answers, 'gad2') : null;
+  const onset = answers.find((a) => a.questionId === 'ctx_onset')?.value ?? 1;
+  const impactAreas = answers.find((a) => a.questionId === 'ctx_impact')?.labels ?? [];
+  const sleep = answers.find((a) => a.questionId === 'ctx_sleep')?.value ?? 0;
+
+  const band: Band =
+    stratum === 'Positif tinggi'
+      ? 'Indikasi tinggi'
+      : asrsPositive || stratum === 'Negatif tinggi'
+      ? 'Indikasi sedang'
+      : 'Indikasi rendah';
+
+  // ---------- 2. profil fungsi eksekutif (deskriptif) ----------
+  const visionUsable = v.framesAnalyzed > 0 && v.faceMissingPercent <= 40;
+  const sustained = mean([
+    norm(m.omissionRate, R.omissionRate),
+    norm(m.rtCv, R.rtCv),
+    norm(m.slowingPercent, R.slowingPercent),
+    ...(visionUsable ? [norm(v.offScreenPercent, R.offScreenPercent)] : []),
+  ]);
+  const impulse = norm(m.commissionRate, R.commissionRate);
+  const interference = stroop
+    ? mean([
+        norm(stroop.interferenceMs, R.stroopInterferenceMs),
+        norm(1 - stroop.incongruentAccuracyPercent / 100, R.stroopIncongruentErrorRate),
+      ])
+    : null;
+  const timing = norm(time.meanAbsErrorPercent, R.timeErrorPercent);
+  // Kamera menyala di ketiga tes. Aktivitas motorik = rata-rata gerak kepala dari semua segmen
+  // yang datanya cukup (dibobot jumlah frame).
+  const usable = (x?: VisionSummary) => Boolean(x && x.framesAnalyzed > 0 && x.faceMissingPercent <= 40);
+  const segments = [v, stroop?.vision, time.vision].filter(usable) as VisionSummary[];
+  const totalFrames = segments.reduce((a, x) => a + x.framesAnalyzed, 0);
+  const headAll = totalFrames ? segments.reduce((a, x) => a + x.headMovementPerMin * x.framesAnalyzed, 0) / totalFrames : 0;
+  const motor = segments.length ? norm(headAll, R.headMovementPerMin) : null;
+
+  const exec: ExecutiveDomain[] = [
+    {
+      key: 'atensi',
+      label: 'Atensi berkelanjutan',
+      score: sustained,
+      level: level(sustained),
+      basis: 'Go/No-Go: terlewat, variasi RT, perlambatan' + (visionUsable ? ', arah pandang' : ''),
+    },
+    { key: 'impuls', label: 'Kontrol impuls', score: impulse, level: level(impulse), basis: 'Go/No-Go: respons ke stimulus pengecoh' },
+  ];
+  if (interference !== null)
+    exec.push({
+      key: 'interferensi',
+      label: 'Kontrol interferensi',
+      score: interference,
+      level: level(interference),
+      basis: 'Stroop: selisih waktu & akurasi soal inkongruen',
+    });
+  exec.push({ key: 'waktu', label: 'Persepsi waktu', score: timing, level: level(timing), basis: 'Estimasi waktu: selisih dari target' });
+  if (motor !== null)
+    exec.push({ key: 'motorik', label: 'Aktivitas motorik', score: motor, level: level(motor), basis: `Kamera: gerak kepala per menit di ${segments.length} tes` });
+
+  // ---------- temuan ----------
+  const findings: Finding[] = [];
+  const sev = (s: number): Finding['severity'] => (s >= 0.65 ? 'tinggi' : s >= 0.35 ? 'perhatian' : 'wajar');
+
+  findings.push({
+    title: 'ASRS v1.1 Screener (resmi)',
+    detail: asrsComplete
+      ? `Skor ${asrsTotal}/24, kategori ${stratum.toLowerCase()} (batas positif ≥14).`
+      : 'Kuesioner belum lengkap, jadi hasil skrining resmi tidak bisa dihitung.',
+    severity: asrsTotal >= 18 ? 'tinggi' : asrsTotal >= 10 ? 'perhatian' : 'wajar',
+  });
+
+  const worstMinute = [...m.perMinute].sort((a, b) => b.cv - a.cv)[0];
+  const decayDetail =
+    m.slowingPercent > 5
+      ? `Waktu reaksimu melambat ${m.slowingPercent}% di paruh kedua tes. Variasi terbesar di menit ke-${(worstMinute?.minute ?? 0) + 1}.`
+      : `Kecepatan responmu relatif terjaga sampai akhir (perubahan ${m.slowingPercent}%).`;
+  findings.push({ title: 'Daya tahan fokus', detail: decayDetail, severity: sev(norm(m.slowingPercent, R.slowingPercent)) });
+  findings.push({
+    title: 'Konsistensi & kelalaian',
+    detail: `Rata-rata ${m.meanRtMs} ms (variasi ±${m.sdRtMs} ms, CV ${m.rtCv}). ${pct(m.omissionRate)} lingkaran biru terlewat.`,
+    severity: sev(mean([norm(m.rtCv, R.rtCv), norm(m.omissionRate, R.omissionRate)])),
+  });
+  findings.push({
+    title: 'Kontrol impuls',
+    detail: `${Math.round(m.commissionRate * m.nogoCount)} dari ${m.nogoCount} segitiga oranye tetap direspons (${pct(m.commissionRate)}).${
+      m.anticipatoryCount ? ` ${m.anticipatoryCount} respons terlalu cepat (menebak).` : ''
+    }`,
+    severity: sev(impulse),
+  });
+  if (stroop)
+    findings.push({
+      title: `Kontrol interferensi (Stroop ${stroop.variant})`,
+      detail: `${stroop.variant === 'warna' ? 'Kata yang warnanya tidak cocok' : 'Angka yang nilainya tidak cocok dengan jumlahnya'} membuatmu ${stroop.interferenceMs} ms lebih lambat, dengan akurasi ${stroop.incongruentAccuracyPercent}% pada soal tersebut.${
+        usable(stroop.vision) && stroop.vision!.offScreenEvents > 0 ? ` Pandangan keluar layar ${stroop.vision!.offScreenEvents} kali selama tes ini.` : ''
+      }`,
+      severity: sev(interference ?? 0),
+    });
+  findings.push({
+    title: 'Persepsi waktu',
+    detail: `Rata-rata meleset ${time.meanAbsErrorPercent}% dari target (${time.bias}).${
+      usable(time.vision) ? ` Gerak kepala saat menunggu: ${time.vision!.headMovementPerMin} lebar wajah/menit.` : ''
+    }`,
+    severity: sev(timing),
+  });
+  if (visionUsable) {
+    const peak = [...v.perMinute].sort((a, b) => b.offEvents - a.offEvents)[0];
+    findings.push({
+      title: 'Arah pandang & gerak kepala',
+      detail: `${
+        v.offScreenEvents > 0
+          ? `Pandangan keluar layar ${v.offScreenEvents} kali (${v.offScreenPercent}% durasi), terbanyak di menit ke-${(peak?.minute ?? 0) + 1}.`
+          : 'Pandangan tetap di layar sepanjang tes.'
+      } Gerak kepala ${v.headMovementPerMin} lebar wajah/menit.`,
+      severity: sev(mean([norm(v.offScreenPercent, R.offScreenPercent), motor ?? 0])),
     });
   } else {
-    questions.push({
-      id: 'q_inattention',
-      category: 'attention',
-      question:
-        'Apakah Anda sering mengalami "time blindness" (lupa waktu, menunda tugas hingga mepet deadline, atau sering kehilangan barang kecil)?',
-      contextHint: 'Mengukur fungsi eksekutif dan regulasi atensi sehari-hari.',
-      options: [
-        { label: 'Jarang sekali', value: 0, tag: 'neutral' },
-        { label: 'Kadang-kadang saat jadwal padat', value: 1, tag: 'neutral' },
-        { label: 'Sering, meski sudah pakai pengingat', value: 2, tag: 'adhd_trait' },
-        { label: 'Hampir setiap hari dan berdampak ke pekerjaan/kuliah', value: 3, tag: 'adhd_trait' },
-      ],
+    findings.push({
+      title: 'Data kamera',
+      detail: `Wajah tidak terdeteksi di ${v.faceMissingPercent}% waktu tes, jadi data kamera tidak dipakai.`,
+      severity: 'perhatian',
     });
   }
 
-  return questions;
+  // ---------- catatan kehati-hatian ----------
+  const caveats: string[] = [];
+  if (asrsPositive && onset === 0)
+    caveats.push('Kamu menyebut gejala baru muncul belakangan. DSM-5 mensyaratkan gejala sudah ada sebelum usia 12 tahun, jadi penyebab lain perlu dipertimbangkan.');
+  if (asrsPositive && impactAreas.length < 2)
+    caveats.push('DSM-5 mensyaratkan gejala berdampak di minimal 2 bidang kehidupan. Kamu memilih kurang dari 2.');
+  if (phq2 !== null && phq2 >= 3)
+    caveats.push(`Skor PHQ-2 kamu ${phq2}/6 (≥3). Suasana hati yang menurun bisa mirip gejala ADHD dan juga perlu dibicarakan dengan profesional.`);
+  if (gad2 !== null && gad2 >= 3)
+    caveats.push(`Skor GAD-2 kamu ${gad2}/6 (≥3). Kecemasan bisa mengganggu fokus dan perlu dievaluasi juga.`);
+  if (sleep >= 2) caveats.push('Kamu melaporkan sering kurang tidur. Ini bisa meniru pola sulit fokus; pertimbangkan ulangi tes setelah tidur cukup.');
+  const notableTests = exec.filter((d) => d.level === 'Tinggi').length >= 1 || exec.filter((d) => d.level === 'Sedang').length >= 2;
+  if (!asrsPositive && notableTests)
+    caveats.push(
+      `Jawaban kuesionermu tidak menunjukkan indikasi kuat, tapi hasil tes cukup menonjol di bagian ${exec
+        .filter((d) => d.level !== 'Rendah')
+        .map((d) => d.label.toLowerCase())
+        .join(', ')}. Pertimbangkan tes ulang dalam beberapa minggu, dan diskusikan dengan profesional bila keluhan sehari-hari berlanjut.`
+    );
+  if (!visionUsable) caveats.push('Data kamera tidak cukup (wajah sering tidak terdeteksi). Ulangi dengan cahaya lebih terang dan wajah di tengah.');
+  if (result.paused) caveats.push('Tes sempat dijeda, sehingga ukuran daya tahan fokus kurang akurat.');
+  if (!stroop) caveats.push('Tes Stroop dilewati.');
+  if (result.mode === 'demo')
+    caveats.push(`Ini mode demo (${TEST_CONFIG.demo.trials} stimulus Go/No-Go). Gunakan mode penuh untuk hasil yang lebih stabil.`);
+
+  const headline =
+    band === 'Indikasi tinggi'
+      ? 'Skrining positif. Sangat disarankan asesmen lanjutan oleh psikolog klinis atau psikiater.'
+      : band === 'Indikasi sedang'
+      ? asrsPositive
+        ? 'Skrining positif. Disarankan asesmen lanjutan oleh profesional.'
+        : 'Skrining negatif, tapi mendekati batas. Pantau dan diskusikan bila keluhan berlanjut.'
+      : 'Skrining negatif. Pola yang kamu laporkan tidak menunjukkan indikasi kuat.';
+
+  const topDomain = [...exec].sort((a, b) => b.score - a.score)[0];
+  const narrative = `Berdasarkan ASRS v1.1 Screener, skormu ${asrsTotal}/24 (${stratum.toLowerCase()}). Dari tes objektif, area yang paling menonjol adalah ${topDomain.label.toLowerCase()} (${topDomain.level.toLowerCase()}). ${decayDetail} ${
+    caveats[0] ?? ''
+  } Hasil ini skrining awal, bukan diagnosis.`.replace(/\s+/g, ' ');
+
+  const stage2 = runStage2({ asrsTotal, phq2, gad2, onsetBefore12: onset >= 2, metrics: m });
+
+  // ---------- profil fokus (6 hewan; ilustrasi, bukan diagnosis) ----------
+  const asrsInatt = answers.filter((a) => a.instrument === 'asrs' && a.domain === 'inatensi').reduce((x, a) => x + a.value, 0); // 0..16
+  const asrsHi = answers.filter((a) => a.instrument === 'asrs' && a.domain === 'hiperaktif').reduce((x, a) => x + a.value, 0); // 0..8
+  const situational = (phq2 ?? 0) >= 3 || (gad2 ?? 0) >= 3 || sleep >= 2;
+  const inP = 0.7 * (asrsInatt / 16) + 0.3 * sustained;
+  const hiP = 0.7 * (asrsHi / 8) + 0.3 * mean([impulse, motor ?? impulse]);
+  let profileKey: ProfileKey;
+  if (!asrsPositive) profileKey = asrsTotal < 10 && !notableTests && !situational ? 'stabil' : 'gelisah';
+  else if (inP >= 0.55 && hiP >= 0.55) profileKey = asrsTotal >= 18 ? 'topan' : 'badai';
+  else profileKey = inP >= hiP ? 'pengembara' : 'kilat';
+
+  const base: Omit<Report, 'clinicalSummary'> = {
+    createdAt: new Date().toISOString(),
+    band,
+    headline,
+    asrs: { total: asrsTotal, stratum, positive: asrsPositive, complete: asrsComplete, inattention: asrsInatt, hyperactivity: asrsHi },
+    profileKey,
+    sessionId: Math.random().toString(36).slice(2, 8).toUpperCase(),
+    mode: result.mode,
+    method: result.method,
+    phq2,
+    gad2,
+    dsmContext: { onsetBefore12: onset >= 2, impactAreas },
+    executive: exec,
+    stage2,
+    findings,
+    caveats,
+    narrative,
+    metrics: m,
+    vision: v,
+    stroop: stroop ?? EMPTY_STROOP,
+    time,
+    answers,
+  };
+  return { ...base, clinicalSummary: buildClinicalSummary(base, result, stroop) };
 }
 
-export function generateExplainableReport(
-  metrics: TelemetryMetrics,
-  answers: TriageAnswer[]
-): ExplainableReport {
-  // 1. Telemetry score (0..60)
-  const rtvScore = Math.min(25, Math.round((metrics.reactionTimeVariabilityMs / 180) * 25));
-  const omissionScore = Math.min(20, Math.round(metrics.omissionRate * 50));
-  const commissionScore = Math.min(15, Math.round(metrics.commissionRate * 40));
-  const telemetryScore = rtvScore + omissionScore + commissionScore;
-
-  // 1b. Vision score (0..18) from MediaPipe FaceLandmarker when enabled
-  const vm = metrics.visionMetrics;
-  const visionScore =
-    vm && vm.enabled
-      ? Math.min(10, Math.round((vm.gazeOffScreenPercent / 40) * 10)) +
-        Math.min(8, Math.round((vm.headFidgetEvents / 12) * 8))
-      : 0;
-
-  // 2. Triage score (0..40)
-  const adhdTraitSum = answers
-    .filter((a) => a.tag === 'adhd_trait')
-    .reduce((acc, a) => acc + a.value, 0);
-  const situationalSum = answers
-    .filter((a) => a.category === 'sleep_burnout')
-    .reduce((acc, a) => acc + a.value, 0);
-
-  const rawTriageScore = Math.min(40, adhdTraitSum * 7);
-  // Reduce false-positive weight if heavy situational burnout/sleep deprivation is present
-  const situationalPenalty = situationalSum >= 2 ? 10 : 0;
-
-  const totalScore = Math.max(
-    8,
-    Math.min(96, telemetryScore + visionScore + rawTriageScore - situationalPenalty)
-  );
-
-  const band =
-    totalScore >= 62
-      ? 'Tinggi (Disarankan Konsultasi)'
-      : totalScore >= 35
-      ? 'Sedang (Perlu Observasi)'
-      : 'Rendah';
-
-  let profile: ExplainableReport['profile'] = 'Fokus Stabil';
-  if (situationalSum >= 2 && totalScore < 55) {
-    profile = 'Kelelahan Situasional / Burnout';
-  } else if (metrics.omissionRate >= 0.18 && metrics.commissionRate >= 0.18) {
-    profile = 'Kombinasi (Inattentive & Impulsif)';
-  } else if (metrics.commissionRate >= 0.18) {
-    profile = 'Cenderung Impulsif';
-  } else if (totalScore >= 35) {
-    profile = 'Cenderung Inattentive (Mudah Terdistraksi)';
-  }
-
-  const xaiFindings: ExplainableReport['xaiFindings'] = [
-    {
-      title: 'Variabilitas Waktu Reaksi (RTV)',
-      detail:
-        metrics.reactionTimeVariabilityMs > 120
-          ? `Fluktuasi respons cukup tinggi (±${metrics.reactionTimeVariabilityMs} ms). Pola ini sering muncul saat atensi naik-turun di tengah tugas monoton.`
-          : `Konsistensi waktu reaksi tergolong stabil (±${metrics.reactionTimeVariabilityMs} ms) dengan rata-rata ${metrics.meanReactionTimeMs} ms.`,
-      severity:
-        metrics.reactionTimeVariabilityMs > 140
-          ? 'high'
-          : metrics.reactionTimeVariabilityMs > 100
-          ? 'moderate'
-          : 'normal',
-    },
-    {
-      title: 'Kontrol Impulsivitas (Commission Error)',
-      detail:
-        metrics.commissionErrors > 0
-          ? `Terdapat ${metrics.commissionErrors} kali klik pada stimulus pengecoh (${Math.round(
-              metrics.commissionRate * 100
-            )}%), menandakan kecenderungan merespons sebelum verifikasi visual selesai.`
-          : 'Tidak ada kesalahan impulsif pada stimulus pengecoh; kontrol inhibisi bekerja baik.',
-      severity:
-        metrics.commissionRate >= 0.25
-          ? 'high'
-          : metrics.commissionRate >= 0.1
-          ? 'moderate'
-          : 'normal',
-    },
-    {
-      title: 'Daya Tahan Fokus (Focus Decay)',
-      detail:
-        metrics.focusDecayPercent > 10
-          ? `Kecepatan respons melambat ${metrics.focusDecayPercent}% pada paruh kedua tes, mengindikasikan kelelahan atensi atau kejenuhan cepat.`
-          : `Daya tahan fokus terjaga dengan baik dari awal hingga akhir sesi.`,
-      severity: metrics.focusDecayPercent > 18 ? 'moderate' : 'normal',
-    },
+function buildClinicalSummary(r: Omit<Report, 'clinicalSummary'>, result: TestResult, stroop: StroopResult | null): string {
+  const L = [
+    'RINGKASAN SKRINING KILAS (pre-screening, bukan diagnosis)',
+    `Tanggal: ${new Date(r.createdAt).toLocaleString('id-ID')}`,
+    '',
+    'INSTRUMEN TERVALIDASI',
+    `- ASRS v1.1 Screener (6Q), skoring Harvard 2024: ${r.asrs.total}/24 → ${r.asrs.stratum}${r.asrs.complete ? '' : ' (TIDAK LENGKAP)'}`,
+    `- PHQ-2: ${r.phq2 ?? '-'}/6 | GAD-2: ${r.gad2 ?? '-'}/6 (≥3 perlu evaluasi lanjutan)`,
+    `- Konteks DSM-5 (laporan diri): onset <12 th: ${r.dsmContext.onsetBefore12 ? 'ya' : 'tidak/ragu'}; bidang terdampak: ${r.dsmContext.impactAreas.join(', ') || '-'}`,
+    '',
+    `TES OBJEKTIF (patokan sementara, belum divalidasi) — mode ${result.mode}, respons via ${result.method}`,
+    `- Go/No-Go: ${r.metrics.goCount + r.metrics.nogoCount} stimulus; mean RT ${r.metrics.meanRtMs} ms, SD ${r.metrics.sdRtMs}, CV ${r.metrics.rtCv}; omission ${(r.metrics.omissionRate * 100).toFixed(1)}%; commission ${(r.metrics.commissionRate * 100).toFixed(1)}%; antisipatif ${r.metrics.anticipatoryCount}; perlambatan paruh kedua ${r.metrics.slowingPercent}%`,
+    stroop
+      ? `- Stroop (versi ${stroop.variant}): interferensi ${stroop.interferenceMs} ms; akurasi total ${stroop.accuracyPercent}%, inkongruen ${stroop.incongruentAccuracyPercent}%`
+      : '- Stroop: dilewati',
+    `- Estimasi waktu: rata-rata selisih ${r.time.meanAbsErrorPercent}% (${r.time.bias}); ${r.time.rounds.map((x) => `${x.targetSec}s→${x.actualSec}s`).join(', ')}`,
+    ...([
+      ['Go/No-Go', r.vision],
+      ['Stroop', r.stroop.vision],
+      ['Estimasi waktu', r.time.vision],
+    ] as const)
+      .filter(([, x]) => x)
+      .map(
+        ([name, x]) =>
+          `- Kamera saat ${name} (MediaPipe, di perangkat): keluar layar ${x!.offScreenEvents}x (${x!.offScreenPercent}%); gerak kepala ${x!.headMovementPerMin}/menit; wajah tak terdeteksi ${x!.faceMissingPercent}%`
+      ),
+    '',
+    'PROFIL FUNGSI EKSEKUTIF',
+    ...r.executive.map((d) => `- ${d.label}: ${d.level} (${d.basis})`),
+    '',
+    `TAHAP 2 (model faktor, data klinis HYPERAKTIV n=${r.stage2.meta.samples}, CV AUC ${r.stage2.meta.cvRocAuc})`,
+    ...(r.stage2.ran
+      ? [
+          `- Kecocokan pola dengan kelompok pasien ADHD di data klinik: ${r.stage2.matchLevel}`,
+          ...r.stage2.contributions.map((c) => `- ${c.label}: ${c.impact > 0 ? '+' : ''}${c.impact}`),
+          ...r.stage2.routing.map((x) => `- Arah rujukan: ${x}`),
+        ]
+      : [`- Tidak dijalankan: ${r.stage2.reason}`]),
+    '',
+    'JAWABAN',
   ];
-
-  if (vm && vm.enabled) {
-    xaiFindings.push(
-      {
-        title: 'Pelacakan Pandangan (MediaPipe Eye/Head Gaze)',
-        detail:
-          vm.gazeOffScreenEvents > 0
-            ? `AI mendeteksi ${vm.gazeOffScreenEvents}x pergeseran pandangan keluar area tugas (${vm.gazeOffScreenPercent}% durasi tes dari ${vm.framesAnalyzed} frame).`
-            : `Pandangan mata dan orientasi kepala tetap terarah stabil ke layar selama tes (${vm.framesAnalyzed} frame dianalisis).`,
-        severity:
-          vm.gazeOffScreenPercent >= 25
-            ? 'high'
-            : vm.gazeOffScreenPercent >= 10 || vm.gazeOffScreenEvents >= 2
-            ? 'moderate'
-            : 'normal',
-      },
-      {
-        title: 'Kegelisahan Gerak Kepala (MediaPipe Micro-Fidgeting)',
-        detail:
-          vm.headFidgetEvents >= 5
-            ? `Terdeteksi ${vm.headFidgetEvents}x gerakan mikro kepala berulang dan ${vm.blinkCount}x kedipan, mengindikasikan kegelisahan motorik ringan saat mempertahankan fokus diam.`
-            : `Postur kepala relatif tenang (${vm.headFidgetEvents}x gerakan mikro, ${vm.blinkCount}x kedipan) selama sesi berlangsung.`,
-        severity:
-          vm.headFidgetEvents >= 10
-            ? 'high'
-            : vm.headFidgetEvents >= 5
-            ? 'moderate'
-            : 'normal',
-      }
+  for (const a of r.answers) {
+    const q = QUESTIONS.find((x) => x.id === a.questionId);
+    L.push(
+      `- [${a.instrument.toUpperCase()}] ${q?.text || a.questionId}: ${a.labels.join(', ') || '-'} (${a.value})${
+        a.freeText ? ` | kata-kata pengguna: "${a.freeText}"` : ''
+      }`
     );
   }
-
-  const recommendations: ExplainableReport['recommendations'] = [
-    {
-      title: 'Gunakan Teknik Micro-Sprint (15–20 Menit)',
-      description:
-        'Alih-alih memaksakan fokus 1 jam penuh, bagi tugas menjadi blok 15 menit dengan jeda 3 menit untuk menjaga dopamin dan mencegah attention lapse.',
-      tag: 'Manajemen Fokus',
-    },
-    {
-      title: 'Terapkan Body Doubling',
-      description:
-        'Bekerja atau belajar di sebelah teman (atau via video call sunyi) terbukti membantu dewasa muda dengan kecenderungan inattentive tetap berada di jalur.',
-      tag: 'Lingkungan Kerja',
-    },
-    {
-      title: 'Eksternalisasi Memori (Visual Cue)',
-      description:
-        'Jangan mengandalkan ingatan kepala. Gunakan timer fisik atau checklist terlihat di meja untuk mengatasi time blindness.',
-      tag: 'Fungsi Eksekutif',
-    },
-  ];
-
-  const visionSummaryLine =
-    vm && vm.enabled
-      ? `Metrik Kamera (MediaPipe AI): Gaze Off-Screen ${vm.gazeOffScreenEvents}x (${vm.gazeOffScreenPercent}%) | Head Fidget ${vm.headFidgetEvents}x | Blink ${vm.blinkCount}x`
-      : null;
-
-  const clinicalSummaryText = [
-    `RINGKASAN SKRINING SOROT (Dewasa Muda)`,
-    `Tingkat Indikasi: ${band} (${totalScore}/100)`,
-    `Profil Dominan: ${profile}`,
-    `Metrik Kognitif: Mean RT ${metrics.meanReactionTimeMs} ms | RTV ±${metrics.reactionTimeVariabilityMs} ms | Omission ${metrics.omissionErrors} | Commission ${metrics.commissionErrors} | Focus Decay ${metrics.focusDecayPercent}%`,
-    ...(visionSummaryLine ? [visionSummaryLine] : []),
-    `Catatan: Hasil ini merupakan skrining awal berbasis telemetri perilaku${
-      vm && vm.enabled ? ', MediaPipe Computer Vision,' : ''
-    } & triase adaptif, bukan diagnosis medis.`,
-  ].join('\n');
-
-  return {
-    band,
-    scorePercent: totalScore,
-    profile,
-    xaiFindings,
-    recommendations,
-    clinicalSummaryText,
-  };
+  if (r.caveats.length) {
+    L.push('', 'CATATAN');
+    r.caveats.forEach((c) => L.push(`- ${c}`));
+  }
+  return L.join('\n');
 }

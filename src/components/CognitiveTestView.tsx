@@ -1,339 +1,286 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
-import type { CognitiveTrial, StimulusType, TelemetryMetrics } from '../types/sorot';
-import { computeTelemetryMetrics } from '../utils/adhdAnalyzer';
-import { useMediaPipeTracker } from '../hooks/useMediaPipeTracker';
-import { Zap, AlertCircle, Camera, ShieldCheck, Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Pause, Play } from 'lucide-react';
+import { CameraPreview } from './CameraPreview';
+import { Mascot } from './Mascot';
+import { TEST_CONFIG as T } from '../config';
+import type { FaceTracker } from '../hooks/useFaceTracker';
+import type { ResponseMethod, StimulusType, TestMode, TestResult, Trial } from '../types/sorot';
 
 interface CognitiveTestViewProps {
-  onComplete: (metrics: TelemetryMetrics) => void;
+  tracker: FaceTracker;
+  method: ResponseMethod;
+  mode: TestMode;
+  onComplete: (result: TestResult) => void;
 }
 
-const TOTAL_TRIALS = 20;
-const STIMULUS_DURATION_MS = 950;
-const ISI_MS = 450;
+type Phase = 'intro' | 'practice' | 'practiceDone' | 'running' | 'paused';
+type Feedback = 'benar' | 'terlewat' | 'harusnya-ditahan' | null;
 
-export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
-  const [phase, setPhase] = useState<'ready' | 'running'>('ready');
-  const [cameraEnabled, setCameraEnabled] = useState<boolean>(true);
-  const [cameraActive, setCameraActive] = useState<boolean>(false);
-  const [isPreparingCamera, setIsPreparingCamera] = useState<boolean>(false);
-  const [cameraWarning, setCameraWarning] = useState<string | null>(null);
-
-  const [trialIndex, setTrialIndex] = useState(0);
-  const [currentStimulus, setCurrentStimulus] = useState<{
-    type: StimulusType;
-    symbol: string;
-  } | null>(null);
-  const [feedback, setFeedback] = useState<'hit' | 'false_alarm' | null>(null);
-
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const cameraActiveRef = useRef<boolean>(false);
-
-  const trialsRef = useRef<CognitiveTrial[]>([]);
-  const trialStartRef = useRef<number>(0);
-  const respondedRef = useRef<boolean>(false);
-  const currentTrialDataRef = useRef<{ type: StimulusType; symbol: string; id: number } | null>(
-    null
-  );
-  const jitterCountRef = useRef<number>(0);
-  const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
-
-  const { status: trackerStatus, errorMessage, liveState, startCamera, startTracking, stopTracking } =
-    useMediaPipeTracker();
-
-  const handleStartTest = async () => {
-    setCameraWarning(null);
-    trialsRef.current = [];
-    jitterCountRef.current = 0;
-
-    if (cameraEnabled && videoRef.current) {
-      setIsPreparingCamera(true);
-      const ok = await startCamera(videoRef.current);
-      setIsPreparingCamera(false);
-
-      if (ok) {
-        cameraActiveRef.current = true;
-        setCameraActive(true);
-        startTracking(videoRef.current);
-        setPhase('running');
-      } else {
-        cameraActiveRef.current = false;
-        setCameraActive(false);
-        setCameraWarning(
-          errorMessage ||
-            'Kamera atau model MediaPipe gagal dimuat. Anda tetap dapat melanjutkan tes tanpa kamera.'
-        );
-      }
-      return;
+// Urutan dengan proporsi No-Go yang pasti (bukan acak per trial),
+// maksimal 2 No-Go berturut-turut, dan 3 stimulus pertama selalu Go.
+function buildSequence(n: number): StimulusType[] {
+  const nogo = Math.round(n * T.nogoRatio);
+  for (let attempt = 0; attempt < 500; attempt++) {
+    const seq: StimulusType[] = [...Array(nogo).fill('nogo'), ...Array(n - nogo).fill('go')];
+    for (let i = seq.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [seq[i], seq[j]] = [seq[j], seq[i]];
     }
+    if (seq.slice(0, 3).some((s) => s === 'nogo')) continue;
+    let run = 0;
+    let ok = true;
+    for (const s of seq) {
+      run = s === 'nogo' ? run + 1 : 0;
+      if (run > T.maxNogoInRow) { ok = false; break; }
+    }
+    if (ok) return seq;
+  }
+  return Array.from({ length: n }, (_, i) => (i % 4 === 3 ? 'nogo' : 'go'));
+}
 
-    cameraActiveRef.current = false;
-    setCameraActive(false);
-    setPhase('running');
+const PRACTICE: StimulusType[] = ['go', 'go', 'nogo', 'go', 'go', 'nogo', 'go', 'go'];
+const randIsi = () => T.isiMinMs + Math.random() * (T.isiMaxMs - T.isiMinMs);
+const fmt = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+
+export function CognitiveTestView({ tracker, method, mode, onComplete }: CognitiveTestViewProps) {
+  const total = T[mode].trials;
+  const estMs = total * (T.stimulusMs + (T.isiMinMs + T.isiMaxMs) / 2);
+
+  const [phase, setPhase] = useState<Phase>('intro');
+  const [shown, setShown] = useState<StimulusType | null>(null);
+  const [trialNo, setTrialNo] = useState(0);
+  const [feedback, setFeedback] = useState<Feedback>(null);
+  const [elapsed, setElapsed] = useState(0);
+
+  const phaseRef = useRef<Phase>('intro');
+  const seqRef = useRef<StimulusType[]>([]);
+  const nextIndexRef = useRef(0);
+  const trialsRef = useRef<Trial[]>([]);
+  const strayRef = useRef(0);
+  const pausedOnceRef = useRef(false);
+  const startAbsRef = useRef(0);
+  const timersRef = useRef<number[]>([]);
+  const currentRef = useRef<{
+    index: number;
+    stimulus: StimulusType;
+    onsetAbs: number;
+    responded: boolean;
+    rt: number | null;
+  } | null>(null);
+
+  const setPhaseBoth = (p: Phase) => {
+    phaseRef.current = p;
+    setPhase(p);
   };
 
-  const handleStartWithoutCamera = () => {
-    setCameraEnabled(false);
-    setCameraWarning(null);
-    cameraActiveRef.current = false;
-    setCameraActive(false);
-    trialsRef.current = [];
-    jitterCountRef.current = 0;
-    setPhase('running');
+  const clearTimers = () => {
+    timersRef.current.forEach((t) => window.clearTimeout(t));
+    timersRef.current = [];
   };
+  useEffect(() => clearTimers, []);
 
-  const handleResponse = useCallback(() => {
-    if (phase !== 'running' || !currentTrialDataRef.current || respondedRef.current) return;
-
-    respondedRef.current = true;
-    const rt = Math.round(performance.now() - trialStartRef.current);
-    const { type, symbol, id } = currentTrialDataRef.current;
-    const isCorrect = type === 'go';
-
-    setFeedback(isCorrect ? 'hit' : 'false_alarm');
-
-    trialsRef.current.push({
-      id,
-      stimulus: type,
-      symbol,
-      responded: true,
-      reactionTimeMs: rt,
-      correct: isCorrect,
-      timestamp: Date.now(),
+  const finish = useCallback(() => {
+    clearTimers();
+    const vision = tracker.stopRecording();
+    onComplete({
+      mode,
+      method,
+      durationMs: performance.now() - startAbsRef.current,
+      trials: trialsRef.current,
+      strayResponses: strayRef.current,
+      paused: pausedOnceRef.current,
+      vision,
     });
-  }, [phase]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, method, onComplete]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
-        e.preventDefault();
-        handleResponse();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleResponse]);
-
-  useEffect(() => {
-    if (phase !== 'running') return;
-
-    let cancelled = false;
-    let timer1: number;
-    let timer2: number;
-
-    const runTrial = (idx: number) => {
-      if (cancelled) return;
-      if (idx >= TOTAL_TRIALS) {
-        const visionMetrics = cameraActiveRef.current ? stopTracking() : null;
-        const metrics = computeTelemetryMetrics(
-          trialsRef.current,
-          jitterCountRef.current,
-          visionMetrics
-        );
-        onComplete(metrics);
+  const runTrial = useCallback(
+    function run(i: number) {
+      const practice = phaseRef.current === 'practice';
+      const seq = seqRef.current;
+      if (i >= seq.length) {
+        currentRef.current = null;
+        setShown(null);
+        if (practice) setPhaseBoth('practiceDone');
+        else finish();
         return;
       }
-
-      setTrialIndex(idx + 1);
+      nextIndexRef.current = i;
+      setTrialNo(i + 1);
       setFeedback(null);
-      respondedRef.current = false;
+      setShown(seq[i]);
+      currentRef.current = { index: i, stimulus: seq[i], onsetAbs: performance.now(), responded: false, rt: null };
 
-      // 75% Go (Target: Lingkaran Biru), 25% No-Go (Pengecoh: Segitiga Oranye)
-      const isGo = Math.random() < 0.75;
-      const stim = isGo
-        ? { type: 'go' as const, symbol: '●' }
-        : { type: 'nogo' as const, symbol: '▲' };
+      timersRef.current.push(
+        window.setTimeout(() => setShown(null), T.stimulusMs),
+        window.setTimeout(() => {
+          const c = currentRef.current;
+          if (!c) return;
+          if (practice) {
+            setFeedback(
+              c.stimulus === 'go' ? (c.responded ? 'benar' : 'terlewat') : c.responded ? 'harusnya-ditahan' : 'benar'
+            );
+          } else {
+            trialsRef.current.push({
+              index: c.index,
+              stimulus: c.stimulus,
+              onsetMs: c.onsetAbs - startAbsRef.current,
+              responded: c.responded,
+              rtMs: c.rt,
+              anticipatory: c.rt !== null && c.rt < T.anticipatoryMs,
+            });
+          }
+          currentRef.current = null;
+        }, T.responseWindowMs),
+        window.setTimeout(() => run(i + 1), T.stimulusMs + randIsi() + (practice ? 300 : 0))
+      );
+    },
+    [finish]
+  );
 
-      currentTrialDataRef.current = { ...stim, id: idx + 1 };
-      setCurrentStimulus(stim);
-      trialStartRef.current = performance.now();
-
-      timer1 = window.setTimeout(() => {
-        if (cancelled) return;
-        if (!respondedRef.current && currentTrialDataRef.current) {
-          const { type, symbol, id } = currentTrialDataRef.current;
-          trialsRef.current.push({
-            id,
-            stimulus: type,
-            symbol,
-            responded: false,
-            reactionTimeMs: null,
-            correct: type === 'nogo',
-            timestamp: Date.now(),
-          });
-        }
-        currentTrialDataRef.current = null;
-        setCurrentStimulus(null);
-        setFeedback(null);
-
-        timer2 = window.setTimeout(() => {
-          runTrial(idx + 1);
-        }, ISI_MS);
-      }, STIMULUS_DURATION_MS);
-    };
-
-    runTrial(0);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer1);
-      window.clearTimeout(timer2);
-    };
-  }, [phase, onComplete, stopTracking]);
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (phase !== 'running') return;
-    if (lastMousePosRef.current) {
-      const dx = Math.abs(e.clientX - lastMousePosRef.current.x);
-      const dy = Math.abs(e.clientY - lastMousePosRef.current.y);
-      if (dx + dy > 35) {
-        jitterCountRef.current += 1;
-      }
+  const respond = useCallback(() => {
+    const p = phaseRef.current;
+    if (p !== 'running' && p !== 'practice') return;
+    const now = performance.now();
+    const c = currentRef.current;
+    if (c && !c.responded && now - c.onsetAbs <= T.responseWindowMs) {
+      c.responded = true;
+      c.rt = Math.round(now - c.onsetAbs);
+    } else if (p === 'running') {
+      strayRef.current += 1; // respons di luar jendela stimulus
     }
-    lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      e.preventDefault();
+      if (!e.repeat) respond();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [respond]);
+
+  // jeda otomatis kalau tab ditinggalkan
+  useEffect(() => {
+    const onVis = () => {
+      if (document.hidden && phaseRef.current === 'running') pause();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // jam tes
+  useEffect(() => {
+    if (phase !== 'running') return;
+    const id = window.setInterval(() => setElapsed(performance.now() - startAbsRef.current), 500);
+    return () => window.clearInterval(id);
+  }, [phase]);
+
+  const startPractice = () => {
+    seqRef.current = PRACTICE;
+    setPhaseBoth('practice');
+    timersRef.current.push(window.setTimeout(() => runTrial(0), 800));
   };
 
-  return (
-    <div className="card-panel" onMouseMove={handleMouseMove}>
-      {/* Keep video element mounted so srcObject attaches reliably before transitioning to running */}
-      <div className={phase === 'running' && cameraActive ? 'pip-camera-box' : 'pip-hidden'}>
-        <video ref={videoRef} muted playsInline className="pip-video" />
-        {phase === 'running' && cameraActive && (
-          <div
-            className={`pip-status-pill ${
-              !liveState.faceDetected || liveState.lookingAway ? 'distracted' : 'focused'
-            }`}
-          >
-            <span className="pip-dot" />
-            <span>
-              {!liveState.faceDetected
-                ? 'MediaPipe AI • Wajah Tidak Terlihat'
-                : liveState.lookingAway
-                ? 'MediaPipe AI • Pandangan Terdistraksi'
-                : 'MediaPipe AI • Fokus Terdeteksi'}
-            </span>
+  const startTest = () => {
+    seqRef.current = buildSequence(total);
+    trialsRef.current = [];
+    strayRef.current = 0;
+    startAbsRef.current = performance.now() + 1000;
+    tracker.startRecording();
+    setPhaseBoth('running');
+    timersRef.current.push(window.setTimeout(() => runTrial(0), 1000));
+  };
+
+  function pause() {
+    clearTimers();
+    currentRef.current = null; // trial yang sedang berjalan dibuang
+    setShown(null);
+    pausedOnceRef.current = true;
+    setPhaseBoth('paused');
+  }
+
+  const resume = () => {
+    setPhaseBoth('running');
+    timersRef.current.push(window.setTimeout(() => runTrial(nextIndexRef.current + 1), 1000));
+  };
+
+  const camera = (
+    <div className="pip">
+      <CameraPreview stream={tracker.stream} className="pip-video" />
+      <span className={`pip-status ${tracker.live.faceDetected ? 'on' : 'off'}`}>
+        {tracker.live.faceDetected ? 'Wajah terdeteksi' : 'Wajah tidak terlihat'}
+      </span>
+    </div>
+  );
+
+  if (phase === 'intro' || phase === 'practiceDone') {
+    return (
+      <div className="stack-lg">
+        <div className="card intro-card">
+          <Mascot size={180} mood={phase === 'intro' ? 'focus' : 'cheer'} bubbleSide="top" message={phase === 'intro' ? 'Biru: tekan. Oranye: tahan!' : 'Latihan beres. Sekarang serius ya!'} />
+          <div className="stack-md">
+          <span className="eyebrow">Sub-tes 1 dari 3 · Go/No-Go</span>
+          <h1 className="h1">{phase === 'intro' ? 'Aturan tes' : 'Latihan selesai'}</h1>
+          <div className="rules">
+            <div><span className="stim stim-go stim-sm" aria-hidden="true" /><p><strong>Lingkaran biru:</strong> tekan <kbd>spasi</kbd> (atau klik/sentuh area tes) secepat mungkin.</p></div>
+            <div><span className="stim stim-nogo stim-sm" aria-hidden="true" /><p><strong>Segitiga oranye:</strong> jangan tekan apa pun.</p></div>
           </div>
+          <p className="muted">
+            {phase === 'intro'
+              ? 'Mulai dengan 8 stimulus latihan yang tidak dihitung. Kamu akan diberi tahu benar atau salah.'
+              : `Tes sebenarnya berisi ${total} stimulus (±${Math.round(estMs / 60000)} menit) tanpa umpan balik. Tetap tatap tengah layar sampai selesai.`}
+          </p>
+          <button type="button" className="btn btn-primary btn-lg self-start" onClick={phase === 'intro' ? startPractice : startTest}>
+            {phase === 'intro' ? 'Mulai latihan' : 'Mulai tes'}
+          </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="stack-md">
+      <div className="test-head">
+        <div className="test-progress">
+          <div className="row-between small">
+            <strong>{phase === 'practice' ? 'Latihan' : 'Tes fokus'} · {trialNo} / {phase === 'practice' ? PRACTICE.length : total}</strong>
+            {phase !== 'practice' && <span className="muted">{fmt(elapsed)} / ±{fmt(estMs)}</span>}
+          </div>
+          <div className="bar"><div style={{ width: `${(trialNo / (phase === 'practice' ? PRACTICE.length : total)) * 100}%` }} /></div>
+        </div>
+        {phase === 'running' && (
+          <button type="button" className="btn btn-outline" onClick={pause}><Pause size={16} aria-hidden="true" /> Jeda</button>
+        )}
+        {phase === 'paused' && (
+          <button type="button" className="btn btn-primary" onClick={resume}><Play size={16} aria-hidden="true" /> Lanjutkan</button>
         )}
       </div>
 
-      {phase === 'ready' ? (
-        <>
-          <div className="step-label">Langkah 1 dari 2 • Tes Kognitif Mikro</div>
-          <h2>Aturan Main (Go / No-Go)</h2>
-          <p className="panel-desc">
-            Tes ini berlangsung sekitar <strong>30 detik</strong> ({TOTAL_TRIALS} stimulus). AI akan
-            mengukur konsistensi waktu reaksi, impulsivitas, dan fokus visual Anda.
-          </p>
-
-          <div className="rules-box">
-            <div className="rule-item">
-              <span className="stim-preview go">●</span>
-              <div>
-                <strong>Lingkaran Biru (GO):</strong> Tekan <strong>Spasi</strong> atau{' '}
-                <strong>klik area tes</strong> secepat mungkin.
-              </div>
-            </div>
-            <div className="rule-item">
-              <span className="stim-preview nogo">▲</span>
-              <div>
-                <strong>Segitiga Oranye (NO-GO):</strong> <strong>Jangan</strong> tekan apa pun!
-                Tahan impuls Anda.
-              </div>
-            </div>
-          </div>
-
-          <div
-            className={`camera-toggle-card ${cameraEnabled ? 'active' : ''}`}
-            onClick={() => !isPreparingCamera && setCameraEnabled((prev) => !prev)}
-            role="button"
-            tabIndex={0}
-          >
-            <div className="camera-toggle-info">
-              <div className="camera-toggle-title">
-                <Camera size={18} />
-                <span>Aktifkan AI Kamera (MediaPipe FaceLandmarker)</span>
-              </div>
-              <p className="camera-toggle-desc">
-                Mendeteksi pergeseran pandangan mata, kegelisahan kepala, dan frekuensi kedipan
-                secara real-time.
-              </p>
-              <div className="privacy-badge">
-                <ShieldCheck size={13} />
-                <span>100% lokal di browser, video tidak pernah dikirim ke server</span>
-              </div>
-            </div>
-            <div className={`toggle-switch ${cameraEnabled ? 'on' : ''}`}>
-              <div className="toggle-knob" />
-            </div>
-          </div>
-
-          {cameraWarning && (
-            <div className="camera-warning-box">
-              <AlertCircle size={16} />
-              <div className="camera-warning-content">
-                <span>{cameraWarning}</span>
-                <button
-                  type="button"
-                  className="text-link-btn"
-                  onClick={handleStartWithoutCamera}
-                >
-                  Lanjutkan Tanpa Kamera →
-                </button>
-              </div>
-            </div>
-          )}
-
-          <button
-            className="primary-btn"
-            onClick={handleStartTest}
-            disabled={isPreparingCamera || trackerStatus === 'loading'}
-          >
-            {isPreparingCamera || trackerStatus === 'loading' ? (
-              <>
-                <Loader2 size={18} className="spin-icon" />
-                <span>Memuat model MediaPipe...</span>
-              </>
-            ) : (
-              <>
-                <Zap size={18} />
-                <span>Saya Siap, Mulai Tes</span>
-              </>
-            )}
-          </button>
-        </>
-      ) : (
-        <>
-          <div className="progress-header">
-            <span>
-              Stimulus {trialIndex} / {TOTAL_TRIALS}
-            </span>
-            <div className="progress-bar">
-              <div
-                className="progress-fill"
-                style={{ width: `${(trialIndex / TOTAL_TRIALS) * 100}%` }}
-              />
-            </div>
-          </div>
-
-          <div
-            className={`stimulus-arena ${feedback ? `feedback-${feedback}` : ''}`}
-            onClick={handleResponse}
-            role="button"
-            tabIndex={0}
-          >
-            {currentStimulus ? (
-              <div className={`stimulus-shape ${currentStimulus.type}`}>{currentStimulus.symbol}</div>
-            ) : (
-              <div className="stimulus-fixation">+</div>
-            )}
-          </div>
-
-          <div className="arena-hint">
-            <AlertCircle size={14} />
-            <span>Tekan Spasi atau klik kotak di atas saat muncul ● (Lingkaran Biru)</span>
-          </div>
-        </>
-      )}
+      <div className="arena" onPointerDown={(e) => { e.preventDefault(); respond(); }} role="application" aria-label="Area tes">
+        {phase === 'paused' ? (
+          <p className="stage-hint">Tes dijeda. Jeda membuat ukuran daya tahan fokus kurang akurat.</p>
+        ) : shown === 'go' ? (
+          <span className="stim stim-go" />
+        ) : shown === 'nogo' ? (
+          <span className="stim stim-nogo" />
+        ) : (
+          <span className="fixation">+</span>
+        )}
+        {phase === 'practice' && feedback && (
+          <span className={`feedback ${feedback === 'benar' ? 'good' : 'bad'}`}>
+            {feedback === 'benar' ? 'Tepat' : feedback === 'terlewat' ? 'Terlewat, tekan saat biru' : 'Harusnya ditahan'}
+          </span>
+        )}
+        {camera}
+      </div>
+      <p className="muted small center">Skor tidak ditampilkan selama tes supaya kamu tidak terpengaruh.</p>
     </div>
   );
 }
