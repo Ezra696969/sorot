@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import type { CognitiveTrial, StimulusType, TelemetryMetrics } from '../types/sorot';
 import { computeTelemetryMetrics } from '../utils/adhdAnalyzer';
-import { Zap, AlertCircle } from 'lucide-react';
+import { useMediaPipeTracker } from '../hooks/useMediaPipeTracker';
+import { Zap, AlertCircle, Camera, ShieldCheck, Loader2 } from 'lucide-react';
 
 interface CognitiveTestViewProps {
   onComplete: (metrics: TelemetryMetrics) => void;
@@ -13,12 +14,20 @@ const ISI_MS = 450;
 
 export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
   const [phase, setPhase] = useState<'ready' | 'running'>('ready');
+  const [cameraEnabled, setCameraEnabled] = useState<boolean>(true);
+  const [cameraActive, setCameraActive] = useState<boolean>(false);
+  const [isPreparingCamera, setIsPreparingCamera] = useState<boolean>(false);
+  const [cameraWarning, setCameraWarning] = useState<string | null>(null);
+
   const [trialIndex, setTrialIndex] = useState(0);
   const [currentStimulus, setCurrentStimulus] = useState<{
     type: StimulusType;
     symbol: string;
   } | null>(null);
   const [feedback, setFeedback] = useState<'hit' | 'false_alarm' | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraActiveRef = useRef<boolean>(false);
 
   const trialsRef = useRef<CognitiveTrial[]>([]);
   const trialStartRef = useRef<number>(0);
@@ -28,6 +37,50 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
   );
   const jitterCountRef = useRef<number>(0);
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const { status: trackerStatus, errorMessage, liveState, startCamera, startTracking, stopTracking } =
+    useMediaPipeTracker();
+
+  const handleStartTest = async () => {
+    setCameraWarning(null);
+    trialsRef.current = [];
+    jitterCountRef.current = 0;
+
+    if (cameraEnabled && videoRef.current) {
+      setIsPreparingCamera(true);
+      const ok = await startCamera(videoRef.current);
+      setIsPreparingCamera(false);
+
+      if (ok) {
+        cameraActiveRef.current = true;
+        setCameraActive(true);
+        startTracking(videoRef.current);
+        setPhase('running');
+      } else {
+        cameraActiveRef.current = false;
+        setCameraActive(false);
+        setCameraWarning(
+          errorMessage ||
+            'Kamera atau model MediaPipe gagal dimuat. Anda tetap dapat melanjutkan tes tanpa kamera.'
+        );
+      }
+      return;
+    }
+
+    cameraActiveRef.current = false;
+    setCameraActive(false);
+    setPhase('running');
+  };
+
+  const handleStartWithoutCamera = () => {
+    setCameraEnabled(false);
+    setCameraWarning(null);
+    cameraActiveRef.current = false;
+    setCameraActive(false);
+    trialsRef.current = [];
+    jitterCountRef.current = 0;
+    setPhase('running');
+  };
 
   const handleResponse = useCallback(() => {
     if (phase !== 'running' || !currentTrialDataRef.current || respondedRef.current) return;
@@ -71,7 +124,12 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
     const runTrial = (idx: number) => {
       if (cancelled) return;
       if (idx >= TOTAL_TRIALS) {
-        const metrics = computeTelemetryMetrics(trialsRef.current, jitterCountRef.current);
+        const visionMetrics = cameraActiveRef.current ? stopTracking() : null;
+        const metrics = computeTelemetryMetrics(
+          trialsRef.current,
+          jitterCountRef.current,
+          visionMetrics
+        );
         onComplete(metrics);
         return;
       }
@@ -92,7 +150,6 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
 
       timer1 = window.setTimeout(() => {
         if (cancelled) return;
-        // Record omission or correct rejection if user did not respond
         if (!respondedRef.current && currentTrialDataRef.current) {
           const { type, symbol, id } = currentTrialDataRef.current;
           trialsRef.current.push({
@@ -122,7 +179,7 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
       window.clearTimeout(timer1);
       window.clearTimeout(timer2);
     };
-  }, [phase, onComplete]);
+  }, [phase, onComplete, stopTracking]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (phase !== 'running') return;
@@ -136,72 +193,147 @@ export function CognitiveTestView({ onComplete }: CognitiveTestViewProps) {
     lastMousePosRef.current = { x: e.clientX, y: e.clientY };
   };
 
-  if (phase === 'ready') {
-    return (
-      <div className="card-panel">
-        <div className="step-label">Langkah 1 dari 2 • Tes Kognitif Mikro</div>
-        <h2>Aturan Main (Go / No-Go)</h2>
-        <p className="panel-desc">
-          Tes ini berlangsung sekitar <strong>30 detik</strong> ({TOTAL_TRIALS} stimulus). AI akan
-          mengukur konsistensi waktu reaksi dan kontrol impulsivitas Anda.
-        </p>
-
-        <div className="rules-box">
-          <div className="rule-item">
-            <span className="stim-preview go">●</span>
-            <div>
-              <strong>Lingkaran Biru (GO):</strong> Tekan <strong>Spasi</strong> atau{' '}
-              <strong>klik area tes</strong> secepat mungkin.
-            </div>
-          </div>
-          <div className="rule-item">
-            <span className="stim-preview nogo">▲</span>
-            <div>
-              <strong>Segitiga Oranye (NO-GO):</strong> <strong>Jangan</strong> tekan apa pun!
-              Tahan impuls Anda.
-            </div>
-          </div>
-        </div>
-
-        <button className="primary-btn" onClick={() => setPhase('running')}>
-          <Zap size={18} />
-          <span>Saya Siap, Mulai Tes</span>
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="card-panel" onMouseMove={handleMouseMove}>
-      <div className="progress-header">
-        <span>
-          Stimulus {trialIndex} / {TOTAL_TRIALS}
-        </span>
-        <div className="progress-bar">
+      {/* Keep video element mounted so srcObject attaches reliably before transitioning to running */}
+      <div className={phase === 'running' && cameraActive ? 'pip-camera-box' : 'pip-hidden'}>
+        <video ref={videoRef} muted playsInline className="pip-video" />
+        {phase === 'running' && cameraActive && (
           <div
-            className="progress-fill"
-            style={{ width: `${(trialIndex / TOTAL_TRIALS) * 100}%` }}
-          />
-        </div>
-      </div>
-
-      <div
-        className={`stimulus-arena ${feedback ? `feedback-${feedback}` : ''}`}
-        onClick={handleResponse}
-        role="button"
-        tabIndex={0}
-      >
-        {currentStimulus ? (
-          <div className={`stimulus-shape ${currentStimulus.type}`}>{currentStimulus.symbol}</div>
-        ) : (
-          <div className="stimulus-fixation">+</div>
+            className={`pip-status-pill ${
+              !liveState.faceDetected || liveState.lookingAway ? 'distracted' : 'focused'
+            }`}
+          >
+            <span className="pip-dot" />
+            <span>
+              {!liveState.faceDetected
+                ? 'MediaPipe AI • Wajah Tidak Terlihat'
+                : liveState.lookingAway
+                ? 'MediaPipe AI • Pandangan Terdistraksi'
+                : 'MediaPipe AI • Fokus Terdeteksi'}
+            </span>
+          </div>
         )}
       </div>
 
-      <div className="arena-hint">
-        <AlertCircle size={14} />
-        <span>Tekan Spasi atau klik kotak di atas saat muncul ● (Lingkaran Biru)</span>
-      </div>
+      {phase === 'ready' ? (
+        <>
+          <div className="step-label">Langkah 1 dari 2 • Tes Kognitif Mikro</div>
+          <h2>Aturan Main (Go / No-Go)</h2>
+          <p className="panel-desc">
+            Tes ini berlangsung sekitar <strong>30 detik</strong> ({TOTAL_TRIALS} stimulus). AI akan
+            mengukur konsistensi waktu reaksi, impulsivitas, dan fokus visual Anda.
+          </p>
+
+          <div className="rules-box">
+            <div className="rule-item">
+              <span className="stim-preview go">●</span>
+              <div>
+                <strong>Lingkaran Biru (GO):</strong> Tekan <strong>Spasi</strong> atau{' '}
+                <strong>klik area tes</strong> secepat mungkin.
+              </div>
+            </div>
+            <div className="rule-item">
+              <span className="stim-preview nogo">▲</span>
+              <div>
+                <strong>Segitiga Oranye (NO-GO):</strong> <strong>Jangan</strong> tekan apa pun!
+                Tahan impuls Anda.
+              </div>
+            </div>
+          </div>
+
+          <div
+            className={`camera-toggle-card ${cameraEnabled ? 'active' : ''}`}
+            onClick={() => !isPreparingCamera && setCameraEnabled((prev) => !prev)}
+            role="button"
+            tabIndex={0}
+          >
+            <div className="camera-toggle-info">
+              <div className="camera-toggle-title">
+                <Camera size={18} />
+                <span>Aktifkan AI Kamera (MediaPipe FaceLandmarker)</span>
+              </div>
+              <p className="camera-toggle-desc">
+                Mendeteksi pergeseran pandangan mata, kegelisahan kepala, dan frekuensi kedipan
+                secara real-time.
+              </p>
+              <div className="privacy-badge">
+                <ShieldCheck size={13} />
+                <span>100% lokal di browser, video tidak pernah dikirim ke server</span>
+              </div>
+            </div>
+            <div className={`toggle-switch ${cameraEnabled ? 'on' : ''}`}>
+              <div className="toggle-knob" />
+            </div>
+          </div>
+
+          {cameraWarning && (
+            <div className="camera-warning-box">
+              <AlertCircle size={16} />
+              <div className="camera-warning-content">
+                <span>{cameraWarning}</span>
+                <button
+                  type="button"
+                  className="text-link-btn"
+                  onClick={handleStartWithoutCamera}
+                >
+                  Lanjutkan Tanpa Kamera →
+                </button>
+              </div>
+            </div>
+          )}
+
+          <button
+            className="primary-btn"
+            onClick={handleStartTest}
+            disabled={isPreparingCamera || trackerStatus === 'loading'}
+          >
+            {isPreparingCamera || trackerStatus === 'loading' ? (
+              <>
+                <Loader2 size={18} className="spin-icon" />
+                <span>Memuat model MediaPipe...</span>
+              </>
+            ) : (
+              <>
+                <Zap size={18} />
+                <span>Saya Siap, Mulai Tes</span>
+              </>
+            )}
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="progress-header">
+            <span>
+              Stimulus {trialIndex} / {TOTAL_TRIALS}
+            </span>
+            <div className="progress-bar">
+              <div
+                className="progress-fill"
+                style={{ width: `${(trialIndex / TOTAL_TRIALS) * 100}%` }}
+              />
+            </div>
+          </div>
+
+          <div
+            className={`stimulus-arena ${feedback ? `feedback-${feedback}` : ''}`}
+            onClick={handleResponse}
+            role="button"
+            tabIndex={0}
+          >
+            {currentStimulus ? (
+              <div className={`stimulus-shape ${currentStimulus.type}`}>{currentStimulus.symbol}</div>
+            ) : (
+              <div className="stimulus-fixation">+</div>
+            )}
+          </div>
+
+          <div className="arena-hint">
+            <AlertCircle size={14} />
+            <span>Tekan Spasi atau klik kotak di atas saat muncul ● (Lingkaran Biru)</span>
+          </div>
+        </>
+      )}
     </div>
   );
 }

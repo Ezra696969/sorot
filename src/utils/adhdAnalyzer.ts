@@ -4,11 +4,13 @@ import type {
   TelemetryMetrics,
   TriageAnswer,
   TriageQuestion,
+  VisionMetrics,
 } from '../types/sorot';
 
 export function computeTelemetryMetrics(
   trials: CognitiveTrial[],
-  mouseJitterEvents: number
+  mouseJitterEvents: number,
+  visionMetrics: VisionMetrics | null = null
 ): TelemetryMetrics {
   const goTrials = trials.filter((t) => t.stimulus === 'go');
   const nogoTrials = trials.filter((t) => t.stimulus === 'nogo');
@@ -70,6 +72,7 @@ export function computeTelemetryMetrics(
     focusDecayPercent: Math.round(focusDecayPercent),
     mouseJitterEvents,
     trials,
+    visionMetrics,
   };
 }
 
@@ -94,7 +97,9 @@ export function buildAdaptiveQuestions(metrics: TelemetryMetrics): TriageQuestio
       question:
         'Dalam 1–2 minggu terakhir, apakah Anda mengalami kurang tidur berat atau kelelahan kerja (burnout)?',
       contextHint:
-        metrics.focusDecayPercent > 12
+        metrics.visionMetrics?.enabled && metrics.visionMetrics.gazeOffScreenEvents >= 2
+          ? `MediaPipe AI mendeteksi ${metrics.visionMetrics.gazeOffScreenEvents}x pandangan keluar layar selama tes.`
+          : metrics.focusDecayPercent > 12
           ? `AI mendeteksi perlambatan fokus ${metrics.focusDecayPercent}% di paruh akhir tes.`
           : 'Digunakan untuk menyaring faktor kelelahan situasional.',
       options: [
@@ -149,6 +154,14 @@ export function generateExplainableReport(
   const commissionScore = Math.min(15, Math.round(metrics.commissionRate * 40));
   const telemetryScore = rtvScore + omissionScore + commissionScore;
 
+  // 1b. Vision score (0..18) from MediaPipe FaceLandmarker when enabled
+  const vm = metrics.visionMetrics;
+  const visionScore =
+    vm && vm.enabled
+      ? Math.min(10, Math.round((vm.gazeOffScreenPercent / 40) * 10)) +
+        Math.min(8, Math.round((vm.headFidgetEvents / 12) * 8))
+      : 0;
+
   // 2. Triage score (0..40)
   const adhdTraitSum = answers
     .filter((a) => a.tag === 'adhd_trait')
@@ -163,7 +176,7 @@ export function generateExplainableReport(
 
   const totalScore = Math.max(
     8,
-    Math.min(96, telemetryScore + rawTriageScore - situationalPenalty)
+    Math.min(96, telemetryScore + visionScore + rawTriageScore - situationalPenalty)
   );
 
   const band =
@@ -223,6 +236,37 @@ export function generateExplainableReport(
     },
   ];
 
+  if (vm && vm.enabled) {
+    xaiFindings.push(
+      {
+        title: 'Pelacakan Pandangan (MediaPipe Eye/Head Gaze)',
+        detail:
+          vm.gazeOffScreenEvents > 0
+            ? `AI mendeteksi ${vm.gazeOffScreenEvents}x pergeseran pandangan keluar area tugas (${vm.gazeOffScreenPercent}% durasi tes dari ${vm.framesAnalyzed} frame).`
+            : `Pandangan mata dan orientasi kepala tetap terarah stabil ke layar selama tes (${vm.framesAnalyzed} frame dianalisis).`,
+        severity:
+          vm.gazeOffScreenPercent >= 25
+            ? 'high'
+            : vm.gazeOffScreenPercent >= 10 || vm.gazeOffScreenEvents >= 2
+            ? 'moderate'
+            : 'normal',
+      },
+      {
+        title: 'Kegelisahan Gerak Kepala (MediaPipe Micro-Fidgeting)',
+        detail:
+          vm.headFidgetEvents >= 5
+            ? `Terdeteksi ${vm.headFidgetEvents}x gerakan mikro kepala berulang dan ${vm.blinkCount}x kedipan, mengindikasikan kegelisahan motorik ringan saat mempertahankan fokus diam.`
+            : `Postur kepala relatif tenang (${vm.headFidgetEvents}x gerakan mikro, ${vm.blinkCount}x kedipan) selama sesi berlangsung.`,
+        severity:
+          vm.headFidgetEvents >= 10
+            ? 'high'
+            : vm.headFidgetEvents >= 5
+            ? 'moderate'
+            : 'normal',
+      }
+    );
+  }
+
   const recommendations: ExplainableReport['recommendations'] = [
     {
       title: 'Gunakan Teknik Micro-Sprint (15–20 Menit)',
@@ -244,12 +288,20 @@ export function generateExplainableReport(
     },
   ];
 
+  const visionSummaryLine =
+    vm && vm.enabled
+      ? `Metrik Kamera (MediaPipe AI): Gaze Off-Screen ${vm.gazeOffScreenEvents}x (${vm.gazeOffScreenPercent}%) | Head Fidget ${vm.headFidgetEvents}x | Blink ${vm.blinkCount}x`
+      : null;
+
   const clinicalSummaryText = [
     `RINGKASAN SKRINING SOROT (Dewasa Muda)`,
     `Tingkat Indikasi: ${band} (${totalScore}/100)`,
     `Profil Dominan: ${profile}`,
     `Metrik Kognitif: Mean RT ${metrics.meanReactionTimeMs} ms | RTV ±${metrics.reactionTimeVariabilityMs} ms | Omission ${metrics.omissionErrors} | Commission ${metrics.commissionErrors} | Focus Decay ${metrics.focusDecayPercent}%`,
-    `Catatan: Hasil ini merupakan skrining awal berbasis telemetri perilaku & triase adaptif, bukan diagnosis medis.`,
+    ...(visionSummaryLine ? [visionSummaryLine] : []),
+    `Catatan: Hasil ini merupakan skrining awal berbasis telemetri perilaku${
+      vm && vm.enabled ? ', MediaPipe Computer Vision,' : ''
+    } & triase adaptif, bukan diagnosis medis.`,
   ].join('\n');
 
   return {

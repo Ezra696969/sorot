@@ -10,6 +10,15 @@ export interface CognitiveTrial {
   timestamp: number;
 }
 
+export interface VisionMetrics {
+  enabled: boolean;
+  framesAnalyzed: number;
+  gazeOffScreenEvents: number;
+  gazeOffScreenPercent: number; // 0..100
+  headFidgetEvents: number;
+  blinkCount: number;
+}
+
 export interface TelemetryMetrics {
   totalTrials: number;
   meanReactionTimeMs: number;
@@ -23,6 +32,7 @@ export interface TelemetryMetrics {
   focusDecayPercent: number; // Positive = slowed down / fatigued
   mouseJitterEvents: number;
   trials: CognitiveTrial[];
+  visionMetrics: VisionMetrics | null;
 }
 
 export interface TriageQuestion {

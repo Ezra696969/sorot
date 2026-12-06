@@ -57,6 +57,21 @@ export function ReportView({ metrics, report, onRestart }: ReportViewProps) {
             <span className="m-label">Focus Decay</span>
             <span className="m-val">{metrics.focusDecayPercent}%</span>
           </div>
+          {metrics.visionMetrics?.enabled && (
+            <>
+              <div className="metric-pill">
+                <span className="m-label">Gaze Off-Screen</span>
+                <span className="m-val">
+                  {metrics.visionMetrics.gazeOffScreenEvents}x (
+                  {metrics.visionMetrics.gazeOffScreenPercent}%)
+                </span>
+              </div>
+              <div className="metric-pill">
+                <span className="m-label">Head Fidget</span>
+                <span className="m-val">{metrics.visionMetrics.headFidgetEvents}x</span>
+              </div>
+            </>
+          )}
         </div>
       </div>
 

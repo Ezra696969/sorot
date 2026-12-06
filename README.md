@@ -10,6 +10,9 @@
 
 1. **Tes Kognitif Mikro (Go / No-Go Continuous Performance Test)**
    - Mengukur **Mean Reaction Time**, **Reaction Time Variability (RTV)**, **Omission Error** (kelalaian), **Commission Error** (impulsivitas), **Focus Decay** (penurunan fokus paruh kedua), dan **Mouse Jitter**.
+2. **Computer Vision Lokal di Browser (MediaPipe FaceLandmarker)**
+   - Opsional pelacakan webcam **100% lokal di browser** (tanpa mengirim video ke server) menggunakan `@mediapipe/tasks-vision`.
+   - Mendeteksi **Gaze Off-Screen** (pergeseran pandangan mata & orientasi kepala), **Head Micro-Fidgeting** (kegelisahan gerak kepala), dan **Blink Count**.
 2. **Triase AI Adaptif (*Smart Triage*)**
    - Pertanyaan lanjutan menyesuaikan hasil tes kognitif pengguna untuk menyaring faktor tumpang tindih seperti **kurang tidur kronis** atau **burnout kerja**.
 3. **Laporan Explainable AI (XAI)**
@@ -37,6 +40,5 @@ npm run build
 ---
 
 ## Rencana Pengembangan Selanjutnya
-- Integrasi **LLM API** untuk wawancara triase berbasis percakapan bebas (teks & suara).
-- Opsional **Webcam Eye-Tracking** (berjalan lokal di browser via MediaPipe/WebGazer) untuk mendeteksi *gaze-off-screen* tanpa mengirim video ke server.
+- Integrasi **LLM API** (misalnya Gemini API) untuk wawancara triase berbasis percakapan bebas (teks & suara).
 - Ekspor laporan **PDF** resmi untuk psikolog/psikiater.
