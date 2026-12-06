@@ -255,13 +255,13 @@ export function generateExplainableReport(
     clinical.dsmOnsetUnder12 === 'yes' && clinical.dsmImpairmentAreas >= 2;
 
   const highSleepBurnout = clinical.sleepBurnout >= 2;
-  const highAnxiety = clinical.anxiety >= 2;
-  const highMood = clinical.mood >= 2;
+  const highAnxiety = clinical.anxiety >= 3; // Official GAD-2 cutoff >= 3/6
+  const highMood = clinical.mood >= 3; // Official PHQ-2 cutoff >= 3/6
 
   const differentialFlags: string[] = [];
   if (highSleepBurnout) differentialFlags.push('kurang tidur / burnout');
-  if (highAnxiety) differentialFlags.push('kecemasan (GAD-2)');
-  if (highMood) differentialFlags.push('penurunan mood (PHQ-2)');
+  if (highAnxiety) differentialFlags.push(`kecemasan (GAD-2: ${clinical.anxiety}/6)`);
+  if (highMood) differentialFlags.push(`penurunan mood (PHQ-2: ${clinical.mood}/6)`);
   const differentialFlag =
     differentialFlags.length > 0 ? differentialFlags.join(', ') : null;
 

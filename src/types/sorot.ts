@@ -65,8 +65,12 @@ export interface ClinicalScaleResponses {
   dsmOnsetUnder12: 'yes' | 'unsure' | 'no';
   dsmImpairmentAreas: number; // 0..3
   sleepBurnout: number; // 0..3
-  anxiety: number; // 0..3
-  mood: number; // 0..3
+  gad2Item1: number; // 0..3
+  gad2Item2: number; // 0..3
+  phq2Item1: number; // 0..3
+  phq2Item2: number; // 0..3
+  anxiety: number; // 0..6 (GAD-2 total: gad2Item1 + gad2Item2)
+  mood: number; // 0..6 (PHQ-2 total: phq2Item1 + phq2Item2)
 }
 
 export type ScreeningBand = 'Rendah' | 'Sedang (Perlu Observasi)' | 'Tinggi (Disarankan Konsultasi)';

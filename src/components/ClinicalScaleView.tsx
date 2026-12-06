@@ -35,8 +35,10 @@ export function ClinicalScaleView({ onComplete }: ClinicalScaleViewProps) {
   >(null);
   const [dsmImpairmentAreas, setDsmImpairmentAreas] = useState<number | null>(null);
   const [sleepBurnout, setSleepBurnout] = useState<number | null>(null);
-  const [anxiety, setAnxiety] = useState<number | null>(null);
-  const [mood, setMood] = useState<number | null>(null);
+  const [gad2Item1, setGad2Item1] = useState<number | null>(null);
+  const [gad2Item2, setGad2Item2] = useState<number | null>(null);
+  const [phq2Item1, setPhq2Item1] = useState<number | null>(null);
+  const [phq2Item2, setPhq2Item2] = useState<number | null>(null);
 
   const pageItems =
     page === 0
@@ -53,8 +55,10 @@ export function ClinicalScaleView({ onComplete }: ClinicalScaleViewProps) {
       : dsmOnsetUnder12 !== null &&
         dsmImpairmentAreas !== null &&
         sleepBurnout !== null &&
-        anxiety !== null &&
-        mood !== null;
+        gad2Item1 !== null &&
+        gad2Item2 !== null &&
+        phq2Item1 !== null &&
+        phq2Item2 !== null;
 
   const pageTitles = [
     'WHO ASRS v1.1 • Bagian A (6 Indikator Inti)',
@@ -72,16 +76,22 @@ export function ClinicalScaleView({ onComplete }: ClinicalScaleViewProps) {
       dsmOnsetUnder12 !== null &&
       dsmImpairmentAreas !== null &&
       sleepBurnout !== null &&
-      anxiety !== null &&
-      mood !== null
+      gad2Item1 !== null &&
+      gad2Item2 !== null &&
+      phq2Item1 !== null &&
+      phq2Item2 !== null
     ) {
       onComplete({
         asrs,
         dsmOnsetUnder12,
         dsmImpairmentAreas,
         sleepBurnout,
-        anxiety,
-        mood,
+        gad2Item1,
+        gad2Item2,
+        phq2Item1,
+        phq2Item2,
+        anxiety: gad2Item1 + gad2Item2,
+        mood: phq2Item1 + phq2Item2,
       });
     }
   };
@@ -198,10 +208,10 @@ export function ClinicalScaleView({ onComplete }: ClinicalScaleViewProps) {
 
           <div className="asrs-item-card">
             <div className="asrs-question-text">
-              <span className="asrs-num">GAD-2</span>
+              <span className="asrs-num">GAD-2 #1</span>
               <span>
-                Dalam 2 minggu terakhir, seberapa sering Anda merasa gugup, cemas berlebih, atau
-                sulit menghentikan rasa khawatir?
+                Dalam 2 minggu terakhir, seberapa sering Anda merasa gugup, cemas, atau sangat
+                tegang?
               </span>
             </div>
             <div className="likert-row">
@@ -209,8 +219,8 @@ export function ClinicalScaleView({ onComplete }: ClinicalScaleViewProps) {
                 <button
                   key={opt.value}
                   type="button"
-                  className={`likert-btn ${anxiety === opt.value ? 'selected' : ''}`}
-                  onClick={() => setAnxiety(opt.value)}
+                  className={`likert-btn ${gad2Item1 === opt.value ? 'selected' : ''}`}
+                  onClick={() => setGad2Item1(opt.value)}
                 >
                   {opt.label}
                 </button>
@@ -220,10 +230,10 @@ export function ClinicalScaleView({ onComplete }: ClinicalScaleViewProps) {
 
           <div className="asrs-item-card">
             <div className="asrs-question-text">
-              <span className="asrs-num">PHQ-2</span>
+              <span className="asrs-num">GAD-2 #2</span>
               <span>
-                Dalam 2 minggu terakhir, seberapa sering Anda merasa kehilangan minat atau murung /
-                putus asa?
+                Dalam 2 minggu terakhir, seberapa sering Anda tidak mampu menghentikan atau
+                mengendalikan rasa khawatir?
               </span>
             </div>
             <div className="likert-row">
@@ -231,8 +241,52 @@ export function ClinicalScaleView({ onComplete }: ClinicalScaleViewProps) {
                 <button
                   key={opt.value}
                   type="button"
-                  className={`likert-btn ${mood === opt.value ? 'selected' : ''}`}
-                  onClick={() => setMood(opt.value)}
+                  className={`likert-btn ${gad2Item2 === opt.value ? 'selected' : ''}`}
+                  onClick={() => setGad2Item2(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="asrs-item-card">
+            <div className="asrs-question-text">
+              <span className="asrs-num">PHQ-2 #1</span>
+              <span>
+                Dalam 2 minggu terakhir, seberapa sering Anda kurang berminat atau kurang bergairah
+                dalam melakukan berbagai hal?
+              </span>
+            </div>
+            <div className="likert-row">
+              {DIFFERENTIAL_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`likert-btn ${phq2Item1 === opt.value ? 'selected' : ''}`}
+                  onClick={() => setPhq2Item1(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="asrs-item-card">
+            <div className="asrs-question-text">
+              <span className="asrs-num">PHQ-2 #2</span>
+              <span>
+                Dalam 2 minggu terakhir, seberapa sering Anda merasa murung, tertekan, atau putus
+                asa?
+              </span>
+            </div>
+            <div className="likert-row">
+              {DIFFERENTIAL_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`likert-btn ${phq2Item2 === opt.value ? 'selected' : ''}`}
+                  onClick={() => setPhq2Item2(opt.value)}
                 >
                   {opt.label}
                 </button>

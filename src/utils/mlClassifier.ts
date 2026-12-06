@@ -60,8 +60,8 @@ export function predictAdhdRisk(
   }
 
   const asrsTotal = asrsInattentionScore + asrsHyperactivityScore; // 0..72
-  const anxietyNorm = clamp(clinical.anxiety / 3, 0, 1);
-  const depressionNorm = clamp(clinical.mood / 3, 0, 1);
+  const anxietyNorm = clamp(clinical.anxiety / 6, 0, 1);
+  const depressionNorm = clamp(clinical.mood / 6, 0, 1);
   const omissionPercent = metrics.omissionRate * 100;
   const commissionPercent = metrics.commissionRate * 100;
   const meanRtMs = metrics.meanReactionTimeMs > 0 ? metrics.meanReactionTimeMs : trainedModel.means[5];
